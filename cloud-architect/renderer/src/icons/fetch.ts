@@ -101,13 +101,16 @@ function unpackSvgs(zip: Uint8Array, dest: string): number {
  * Downloads and unpacks every source whose pack is not cached yet, into
  * `<cacheDir>/<provider>/<pack name>/`. Only SVG files are kept. Once all of a
  * provider's current packs are present, older releases of that provider are removed.
- * A failed download is tolerated when the provider still has an older cached pack;
- * otherwise an IconSetupError tells the user to connect and run `setup-icons`.
+ * A failed download is tolerated when the provider still has another cached pack (an older
+ * release, or another of its current sources); each such failure is reported once through
+ * `onWarning`, naming the provider and URL. With no cached pack at all for that provider, an
+ * IconSetupError tells the user to connect and run `setup-icons`.
  */
 export async function ensureIconPacks(opts: {
   cacheDir: string;
   sources: IconSource[];
   fetchFn?: typeof fetch;
+  onWarning?: (message: string) => void;
 }): Promise<void> {
   const { cacheDir, sources } = opts;
   const fetchFn = opts.fetchFn ?? globalThis.fetch;
@@ -116,7 +119,7 @@ export async function ensureIconPacks(opts: {
   for (const provider of [...new Set(sources.map((s) => s.provider))]) {
     const providerDir = join(cacheDir, provider);
     const wanted = sources.filter((s) => s.provider === provider);
-    const providerFailures: string[] = [];
+    const providerFailures: { url: string; reason: string }[] = [];
 
     for (const source of wanted) {
       const name = packName(source.url);
@@ -136,14 +139,20 @@ export async function ensureIconPacks(opts: {
         renameSync(tmp, dir);
       } catch (err) {
         rmSync(tmp, { recursive: true, force: true });
-        const reason = err instanceof Error ? err.message : String(err);
-        providerFailures.push(`${provider} from ${source.url}: ${reason}`);
+        providerFailures.push({ url: source.url, reason: err instanceof Error ? err.message : String(err) });
       }
     }
 
     if (providerFailures.length > 0) {
-      // An older release of this provider's icons is still usable offline.
-      if (completePacks(providerDir).length === 0) failures.push(...providerFailures);
+      const installed = completePacks(providerDir);
+      for (const f of providerFailures) {
+        if (installed.length === 0) failures.push(`${provider} from ${f.url}: ${f.reason}`);
+        else
+          opts.onWarning?.(
+            `Warning: could not download the ${provider} icon pack ${f.url} (${f.reason}); ` +
+              `continuing with the ${provider} icons already cached (${installed.join(", ")}), which may be incomplete or out of date.`,
+          );
+      }
     } else {
       const keep = new Set(wanted.map((s) => packName(s.url)));
       for (const entry of existsSync(providerDir) ? readdirSync(providerDir) : []) {

@@ -28,7 +28,7 @@ async function setupIcons(args: string[]): Promise<number> {
   const sources = loadSources();
   console.log(`Installing official icon packs into ${cacheDir}`);
   try {
-    await ensureIconPacks({ cacheDir, sources });
+    await ensureIconPacks({ cacheDir, sources, onWarning: (message) => console.warn(message) });
   } catch (err) {
     if (err instanceof IconSetupError) {
       console.error(err.message);

@@ -335,14 +335,78 @@ describe("ensureIconPacks", () => {
     expect(offline).not.toHaveBeenCalled();
   });
 
-  it("keeps an older cached pack when a newer release cannot be downloaded", async () => {
+  it("keeps an older cached pack and warns when a newer release cannot be downloaded", async () => {
     const cacheDir = tempCache();
     const ok = vi.fn(async () => zipResponse(zipFixturePack("aws", "Icon-package_07312026")));
     await ensureIconPacks({ cacheDir, sources: [SRC("aws", "aws-q2")], fetchFn: ok as unknown as typeof fetch });
     const offline = vi.fn().mockRejectedValue(new TypeError("fetch failed"));
-    await ensureIconPacks({ cacheDir, sources: [SRC("aws", "aws-q3")], fetchFn: offline });
+    const warnings: string[] = [];
+    await ensureIconPacks({
+      cacheDir,
+      sources: [SRC("aws", "aws-q3")],
+      fetchFn: offline,
+      onWarning: (m) => warnings.push(m),
+    });
     expect(offline).toHaveBeenCalledTimes(1);
-    expect(buildCatalog(cacheDir, ALIASES).has("aws.lambda")).toBe(true);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("aws");
+    expect(warnings[0]).toContain("https://example.test/aws-q3.zip");
+    expect(warnings[0]).toContain("fetch failed");
+    const catalog = buildCatalog(cacheDir, ALIASES);
+    expect(catalog.has("aws.lambda")).toBe(true);
+    expect(existsSync(join(cacheDir, "aws", "aws-q2", ".pack.json"))).toBe(true);
+  });
+
+  it("warns when one source of a multi-source provider fails and keeps the pack that downloaded", async () => {
+    const cacheDir = tempCache();
+    const legacy = zipFixturePack("gcp", "google-cloud-legacy-icons");
+    const fetchFn = vi.fn(async (url: string | URL | Request) =>
+      String(url).endsWith("core.zip") ? new Response("busy", { status: 503 }) : zipResponse(legacy),
+    );
+    const warnings: string[] = [];
+    await ensureIconPacks({
+      cacheDir,
+      sources: [SRC("gcp", "core"), SRC("gcp", "legacy")],
+      fetchFn: fetchFn as unknown as typeof fetch,
+      onWarning: (m) => warnings.push(m),
+    });
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("gcp");
+    expect(warnings[0]).toContain("https://example.test/core.zip");
+    expect(warnings[0]).toContain("HTTP 503");
+    expect(existsSync(join(cacheDir, "gcp", "core"))).toBe(false);
+    expect(existsSync(join(cacheDir, "gcp", "legacy", ".pack.json"))).toBe(true);
+    expect(buildCatalog(cacheDir, ALIASES).list("gcp").map((e) => e.id)).toEqual([
+      "gcp.bigquery",
+      "gcp.cloud-run",
+      "gcp.cloud-sql",
+    ]);
+  });
+
+  it("leaves no pack folder or marker behind when the zip is truncated", async () => {
+    const cacheDir = tempCache();
+    const whole = zipFixturePack("azure", "Azure_Public_Service_Icons_V25");
+    const truncated = whole.slice(0, Math.floor(whole.length / 2));
+    const fetchFn = vi.fn(async () => zipResponse(truncated));
+    await expect(
+      ensureIconPacks({ cacheDir, sources: [SRC("azure", "az")], fetchFn: fetchFn as unknown as typeof fetch }),
+    ).rejects.toBeInstanceOf(IconSetupError);
+    const providerDir = join(cacheDir, "azure");
+    expect(existsSync(providerDir) ? readdirSync(providerDir) : []).toEqual([]);
+    expect(buildCatalog(cacheDir, ALIASES).list("azure")).toEqual([]);
+  });
+
+  it("keeps absolute-path zip entries inside the pack folder", async () => {
+    const cacheDir = tempCache();
+    const marker = `ca-abs-entry-${process.pid}-${Date.now()}`;
+    const zip = zipSync({
+      [`/${marker}/evil.svg`]: new TextEncoder().encode("<svg/>"),
+      "Icons/networking/10084-icon-service-Firewalls.svg": new TextEncoder().encode("<svg/>"),
+    });
+    const fetchFn = vi.fn(async () => zipResponse(zip));
+    await ensureIconPacks({ cacheDir, sources: [SRC("azure", "az")], fetchFn: fetchFn as unknown as typeof fetch });
+    expect(existsSync(join("/", marker))).toBe(false);
+    expect(existsSync(join(cacheDir, "azure", "az", marker, "evil.svg"))).toBe(true);
   });
 
   it("replaces an older pack of the same provider once a newer release downloads", async () => {
@@ -395,6 +459,33 @@ describe("cli setup-icons", () => {
     });
     expect(await main(["setup-icons", "--cache-dir", cacheDir])).toBe(1);
     expect(err.join("\n")).toContain("setup-icons");
+  });
+
+  it("prints one warning line per failed source when cached icons are used instead", async () => {
+    const cacheDir = tempCache();
+    const sources = loadSources();
+    const byProvider: Record<string, Uint8Array> = {
+      azure: zipFixturePack("azure", "Azure_Public_Service_Icons_V25"),
+      aws: zipFixturePack("aws", "Icon-package_07312026"),
+      gcp: zipFixturePack("gcp", "google-cloud-legacy-icons"),
+    };
+    const gcpUrls = sources.filter((s) => s.provider === "gcp").map((s) => s.url);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (String(url) === gcpUrls[0]) throw new TypeError("fetch failed");
+        return zipResponse(byProvider[sources.find((x) => x.url === String(url))!.provider]);
+      }),
+    );
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const warned: string[] = [];
+    vi.spyOn(console, "warn").mockImplementation((s?: unknown) => {
+      warned.push(String(s));
+    });
+    expect(await main(["setup-icons", "--cache-dir", cacheDir])).toBe(0);
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toContain("gcp");
+    expect(warned[0]).toContain(gcpUrls[0]);
   });
 
   it("rejects --cache-dir without a value", async () => {

@@ -1,6 +1,7 @@
 import type { Diagram, DiagramEdge, Provider } from "./schema.js";
 import type { Box, Layout } from "./layout.js";
 import type { IconCatalog } from "./icons/catalog.js";
+import { sanitizeIcon } from "./export/sanitize.js";
 
 export interface RenderResult {
   svg: string;
@@ -109,94 +110,34 @@ function wrapText(text: string, size: number, maxW: number, maxLines: number): s
 // ---------------------------------------------------------------------------
 // Icon embedding with id / class namespacing
 
-const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const qv = (m: RegExpMatchArray | null, i = 1) => (m ? (m[i] ?? m[i + 1]) : undefined);
-
 /**
  * Returns a nested <svg> for the icon with every id and class prefixed by `prefix` (and all references to
- * them rewritten), so that several vendor icons can share one document. Artwork is otherwise untouched.
+ * them rewritten), so that several vendor icons can share one document. The icon is sanitised and namespaced
+ * in isolation by the tokeniser in `sanitizeIcon`: only its own root element is used, the result is balanced,
+ * and it can never close or alter renderer elements. Artwork is otherwise untouched.
  */
 export function embedIcon(raw: string, prefix: string, x: number, y: number, size: number): string {
-  const open = raw.match(/<svg\b[^>]*>/i);
-  const closeIdx = raw.toLowerCase().lastIndexOf("</svg>");
-  if (!open || closeIdx < 0) return "";
-  const rootTag = open[0];
-  let inner = raw.slice((open.index ?? 0) + rootTag.length, closeIdx);
-  inner = inner.replace(/<\?[\s\S]*?\?>/g, "").replace(/<!DOCTYPE[\s\S]*?>/gi, "");
-  // Vendor markup must not carry the renderer's own hooks (data-node & co) nor unquoted / odd-case id and class
-  // attributes that would slip past the namespacing below.
-  inner = inner
-    .replace(/(?<=[\s/"'])data-(?:node|group|edge|note|badge|legend)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?/gi, "")
-    .replace(/(\s)(class|id)(\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s"'>=`][^\s>]*))/gi, (_m, ws, name, eq, a, b, c) => {
-      const v = a ?? b ?? c ?? "";
-      return `${ws}${name.toLowerCase()}${eq}"${v.replace(/"/g, "&quot;")}"`;
-    });
+  const icon = sanitizeIcon(raw, prefix);
+  if (!icon) return "";
+  const get = (n: string) => icon.attrs.find((a) => a.name === n)?.value;
 
-  const attr = (name: string) => qv(rootTag.match(new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`)));
-  // Namespace prefixes declared on the icon root (xlink, sketch, ...) must stay declared on the nested svg.
-  const xmlns = [...rootTag.matchAll(/(\sxmlns:[\w.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)]
-    .map((m) => `${m[1]}="${esc(m[2] ?? m[3])}"`)
-    .join("");
-
-  let viewBox = attr("viewBox");
+  let viewBox = get("viewBox");
   if (!viewBox) {
-    const w = parseFloat(attr("width") ?? "");
-    const h = parseFloat(attr("height") ?? "");
+    const w = parseFloat(get("width") ?? "");
+    const h = parseFloat(get("height") ?? "");
     viewBox = `0 0 ${w > 0 ? w : 64} ${h > 0 ? h : 64}`;
   }
 
-  const ids = new Set<string>();
-  for (const m of inner.matchAll(/\sid\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) ids.add(m[1] ?? m[2]);
-  const classes = new Set<string>();
-  for (const m of inner.matchAll(/\sclass\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
-    for (const c of (m[1] ?? m[2]).split(/\s+/).filter(Boolean)) classes.add(c);
-  }
-
-  inner = inner.replace(/(\sid\s*=\s*)(?:"([^"]*)"|'([^']*)')/g, (_m, p, a, b) => `${p}"${prefix}${a ?? b}"`);
-  inner = inner.replace(
-    /(\sclass\s*=\s*)(?:"([^"]*)"|'([^']*)')/g,
-    (_m, p, a, b) =>
-      `${p}"${(a ?? b)
-        .split(/\s+/)
-        .filter(Boolean)
-        .map((c: string) => prefix + c)
-        .join(" ")}"`,
-  );
-  inner = inner.replace(/url\(\s*(['"]?)#([^)'"\s]+)\1\s*\)/g, (m, q, id) =>
-    ids.has(id) ? `url(${q}#${prefix}${id}${q})` : m,
-  );
-  inner = inner.replace(/(\b(?:xlink:)?href\s*=\s*)(?:"#([^"]*)"|'#([^']*)')/g, (m, p, a, b) => {
-    const id = a ?? b;
-    return ids.has(id) ? `${p}"#${prefix}${id}"` : m;
-  });
-  inner = inner.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi, (_m, o, css: string, c) => {
-    let out = css;
-    for (const cls of classes) out = out.replace(new RegExp(`\\.${escRe(cls)}(?![\\w-])`, "g"), `.${prefix}${cls}`);
-    for (const id of ids) out = out.replace(new RegExp(`#${escRe(id)}(?![\\w-])`, "g"), `#${prefix}${id}`);
-    return o + out + c;
-  });
-
   // Carry presentation attributes (fill, stroke, style, class, ...) of the icon root onto the nested svg.
-  const SKIP = new Set(["x", "y", "width", "height", "viewBox", "preserveAspectRatio", "version", "id", "xmlns", "overflow"]);
+  const SKIP = new Set(["x", "y", "width", "height", "viewBox", "preserveAspectRatio", "version", "id", "xmlns", "xmlns:xlink", "overflow"]);
   let carried = "";
-  for (const m of rootTag.matchAll(/\s([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
-    const name = m[1];
-    if (SKIP.has(name) || name.startsWith("xmlns:") || /^data-(?:node|group|edge|note|badge|legend)$/i.test(name)) continue;
-    let v: string = m[2] ?? m[3];
-    if (name === "class") {
-      v = v
-        .split(/\s+/)
-        .filter(Boolean)
-        .map((c) => prefix + c)
-        .join(" ");
-    }
-    v = v.replace(/url\(\s*(['"]?)#([^)'"\s]+)\1\s*\)/g, (u, q, id) => (ids.has(id) ? `url(${q}#${prefix}${id}${q})` : u));
-    carried += ` ${name}="${v.replace(/"/g, "&quot;")}"`;
-  }
+  for (const a of icon.attrs) if (!SKIP.has(a.name)) carried += ` ${a.name}="${a.value}"`;
+  // The xlink namespace must stay declared on the nested svg when the icon uses it.
+  const xmlns = get("xmlns:xlink") !== undefined ? ` xmlns:xlink="${get("xmlns:xlink")}"` : "";
 
   return (
-    `<svg x="${num(x)}" y="${num(y)}" width="${size}" height="${size}" viewBox="${esc(viewBox)}"` +
-    ` preserveAspectRatio="xMidYMid meet" overflow="hidden"${carried}${xmlns}>${inner}</svg>`
+    `<svg x="${num(x)}" y="${num(y)}" width="${size}" height="${size}" viewBox="${viewBox}"` +
+    ` preserveAspectRatio="xMidYMid meet" overflow="hidden"${carried}${xmlns}>${icon.inner}</svg>`
   );
 }
 

@@ -161,30 +161,64 @@ function cssStatements(css: string): string[] | null {
 }
 
 const SIMPLE_SEL = /^[.#][A-Za-z0-9_-]+(?:[.#][A-Za-z0-9_-]+|:[A-Za-z-]+)*$/;
+const PSEUDO_ELEMENTS = new Set(["before", "after", "first-line", "first-letter", "backdrop", "marker", "selection", "placeholder", "cue"]);
 
 /** True when every selector in the list consists only of class/id compounds (so it cannot reach the host page). */
 function scopedSelectorList(sel: string): boolean {
   return sel.split(",").every((one) => {
     const t = one.trim();
-    return t !== "" && t.split(/\s*[>+~]\s*|\s+/).every((c) => SIMPLE_SEL.test(c));
+    if (t === "") return false;
+    return t.split(/\s*[>+~]\s*|\s+/).every((c) => {
+      if (!SIMPLE_SEL.test(c)) return false;
+      for (const m of c.matchAll(/:([A-Za-z-]+)/g)) if (PSEUDO_ELEMENTS.has(asciiLower(m[1]))) return false;
+      return true;
+    });
   });
 }
 
-/** Keep only rules `<class/id selectors>{...}` (sheet) or plain declarations (decls); everything else is dropped. */
-function cleanCss(raw: string, mode: "sheet" | "decls"): string | null {
+/** Rewrite url(#x) to url(#<prefix>x). */
+function nsUrls(s: string, prefix: string): string {
+  return s.replace(/url\(\s*(["']?)\s*#([^)"'\s]*)\s*\1\s*\)/gi, (_m, q, id) => `url(${q}#${prefix}${id}${q})`);
+}
+
+/** After namespacing every remaining url() must point into this icon's own prefix. */
+function nsUrlsOk(s: string, prefix: string): boolean {
+  for (const m of s.matchAll(/url\s*\(\s*["']?\s*([^)"'\s]*)/gi)) if (!m[1].startsWith("#" + prefix)) return false;
+  return true;
+}
+
+/**
+ * Keep only rules `<class/id selectors>{...}` (sheet) or plain declarations (decls); everything else is dropped.
+ * With `prefix`, every `.name` / `#name` selector token and every url(#x) is namespaced.
+ */
+function cleanCss(raw: string, mode: "sheet" | "decls", prefix?: string): string | null {
   const stmts = cssStatements(decodeEntities(raw));
   if (!stmts) return null;
-  const kept = stmts
-    .map((s) => s.trim())
-    .filter((s) => {
-      if (!s || s.includes("<") || cssBad(s)) return false;
-      const b = s.indexOf("{");
-      if (mode === "decls") return b < 0 && !s.includes("}") && !s.startsWith("@");
-      if (b < 0 || !s.endsWith("}")) return false;
+  const kept: string[] = [];
+  for (const st of stmts) {
+    let s = st.trim();
+    if (!s || s.includes("<") || cssBad(s)) continue;
+    if (prefix !== undefined && s.includes("\\")) continue;
+    const b = s.indexOf("{");
+    if (mode === "decls") {
+      if (b >= 0 || s.includes("}") || s.startsWith("@")) continue;
+      if (prefix !== undefined) {
+        s = nsUrls(s, prefix);
+        if (!nsUrlsOk(s, prefix)) continue;
+      }
+    } else {
+      if (b < 0 || !s.endsWith("}") || s.startsWith("@")) continue;
       const body = s.slice(b + 1, -1);
-      return !s.startsWith("@") && !body.includes("{") && !body.includes("}") && scopedSelectorList(s.slice(0, b));
-    })
-    .map((s) => stripControl(s).replace(/&/g, "&amp;").replace(/>/g, "&gt;"));
+      if (body.includes("{") || body.includes("}") || !scopedSelectorList(s.slice(0, b))) continue;
+      if (prefix !== undefined) {
+        const sel = s.slice(0, b).replace(/([.#])([A-Za-z0-9_-]+)/g, (_m, c, n) => `${c}${prefix}${n}`);
+        const rest = nsUrls(s.slice(b), prefix);
+        if (!nsUrlsOk(rest, prefix)) continue;
+        s = sel + rest;
+      }
+    }
+    kept.push(stripControl(s).replace(/&/g, "&amp;").replace(/>/g, "&gt;"));
+  }
   return kept.join("\n");
 }
 
@@ -254,13 +288,35 @@ function skipRaw(s: string, low: string, from: number, name: string): { body: nu
   }
 }
 
-function cleanAttrs(attrs: Tag["attrs"]): string {
+export interface SanitizeOptions {
+  /** Namespace ids, classes, url(#), href(#) and CSS selectors with this prefix. */
+  prefix?: string;
+  /** Drop the renderer's own data-node/group/edge/note/badge/legend attributes (matched by exact parsed name). */
+  stripHooks?: boolean;
+  /** Treat the input as one icon: only the first root <svg> is kept (its attributes are returned separately). */
+  icon?: boolean;
+}
+export interface AttrOut {
+  name: string;
+  /** Already escaped for use inside double quotes. */
+  value: string;
+}
+
+const HOOKS = new Set(["data-node", "data-group", "data-edge", "data-note", "data-badge", "data-legend"]);
+const ID_REFS = new Set([
+  "aria-labelledby", "aria-describedby", "aria-owns", "aria-controls", "aria-details", "aria-flowto",
+  "aria-activedescendant", "aria-errormessage",
+]);
+
+function cleanAttrList(attrs: Array<{ name: string; value: string }>, o: SanitizeOptions): AttrOut[] {
+  const prefix = o.prefix;
   const seen = new Set<string>();
-  let out = "";
+  const out: AttrOut[] = [];
   for (const { name, value } of attrs) {
     const lname = asciiLower(name);
     if (seen.has(lname)) continue;
     seen.add(lname);
+    if (o.stripHooks && HOOKS.has(lname)) continue;
     const canon = ATTR_MAP.get(lname) ?? (ATTR_PREFIX.test(lname) ? lname : undefined);
     if (!canon) continue;
     let v: string;
@@ -270,30 +326,53 @@ function cleanAttrs(attrs: Tag["attrs"]): string {
     } else if (canon === "href" || canon === "xlink:href") {
       v = decodeEntities(value).replace(/[\s\u0000-\u001f]+/g, "");
       if (!v.startsWith("#") || cssBad(v)) continue;
+      if (prefix !== undefined) v = "#" + prefix + v.slice(1);
     } else if (canon === "style") {
-      const c = cleanCss(value, "decls");
+      const c = cleanCss(value, "decls", prefix);
       if (!c) continue;
       v = c.replace(/&amp;/g, "&").replace(/&gt;/g, ">").replace(/\n/g, " ");
+    } else if (canon === "id") {
+      v = decodeEntities(value);
+      if (prefix !== undefined) v = prefix + v;
+    } else if (canon === "class" || (prefix !== undefined && ID_REFS.has(canon))) {
+      v = decodeEntities(value);
+      if (prefix !== undefined)
+        v = v.split(/\s+/).filter(Boolean).map((c) => prefix + c).join(" ");
+      if (v === "") continue;
     } else {
       v = decodeEntities(value);
       if (!NO_CSS_CHECK.test(canon) && cssBad(v)) continue;
+      if (prefix !== undefined && !NO_CSS_CHECK.test(canon)) {
+        if (v.includes("\\")) continue;
+        v = nsUrls(v, prefix);
+        if (!nsUrlsOk(v, prefix)) continue;
+      }
     }
-    out += ` ${canon}="${escAttr(v)}"`;
+    if (canon !== "xmlns" && canon !== "xmlns:xlink" && /(?:https?:)?\/\/|data:/i.test(v)) continue; // no URL-ish values anywhere
+    out.push({ name: canon, value: escAttr(v) });
   }
   return out;
 }
 
-export function sanitizeSvg(input: string): string {
-  const s = input;
+const attrString = (l: AttrOut[]) => l.map((a) => ` ${a.name}="${a.value}"`).join("");
+
+function run(s: string, o: SanitizeOptions): { out: string; rootAttrs: AttrOut[] | null } {
+  const icon = !!o.icon;
   const low = asciiLower(s);
   let out = "";
   let i = 0;
+  let started = !icon;
+  let done = false;
+  let rootAttrs: AttrOut[] | null = null;
   const stack: string[] = [];
-  while (i < s.length) {
+  const put = (x: string) => {
+    if (started) out += x;
+  };
+  while (i < s.length && !done) {
     if (s[i] !== "<") {
       let e = s.indexOf("<", i);
       if (e < 0) e = s.length;
-      out += escText(s.slice(i, e));
+      put(escText(s.slice(i, e)));
       i = e;
       continue;
     }
@@ -322,35 +401,52 @@ export function sanitizeSvg(input: string): string {
         i = e < 0 ? s.length : e + 1;
         continue;
       }
-      out += "&lt;";
+      put("&lt;");
       i++;
       continue;
     }
     if (!(isAlpha(n1) || (n1 === "/" && isAlpha(s[i + 2])))) {
-      out += "&lt;";
+      put("&lt;");
       i++;
       continue;
     }
     const tag = parseTag(s, i);
     if (!tag) {
-      out += "&lt;";
+      put("&lt;");
       i++;
       continue;
     }
     const lname = asciiLower(tag.name);
     const canon = ELEMENT_MAP.get(lname);
     i = tag.end;
-    const top = stack[stack.length - 1];
-    const textOnly = top === "title" || top === "desc";
     if (!canon) {
       if (!tag.isEnd && !tag.selfClosing && RAW_DROP.has(lname)) i = skipRaw(s, low, i, lname).next;
       continue;
     }
+    if (!started) {
+      // icon mode: nothing counts until the first root <svg> start tag
+      if (canon !== "svg" || tag.isEnd) continue;
+      started = true;
+      rootAttrs = cleanAttrList(tag.attrs, o);
+      if (tag.selfClosing) done = true;
+      else stack.push("svg");
+      continue;
+    }
+    const top = stack[stack.length - 1];
+    const textOnly = top === "title" || top === "desc";
     if (tag.isEnd) {
       // only close elements that are actually open; implicitly close everything opened inside them
       const at = textOnly ? (canon === top ? stack.length - 1 : -1) : stack.lastIndexOf(canon);
       if (at < 0) continue;
-      while (stack.length > at) out += `</${stack.pop()}>`;
+      while (stack.length > at) {
+        const n = stack.pop()!;
+        const isRoot = stack.length === 0 && (icon || n === "svg");
+        if (!(icon && isRoot)) out += `</${n}>`;
+        if (isRoot) {
+          done = true; // everything after the root element is dropped
+          break;
+        }
+      }
       continue;
     }
     if (canon === "style") {
@@ -358,15 +454,39 @@ export function sanitizeSvg(input: string): string {
       const r = skipRaw(s, low, i, "style");
       i = r.next;
       if (textOnly) continue;
-      const css = cleanCss(s.slice(tag.end, r.body), "sheet");
+      const css = cleanCss(s.slice(tag.end, r.body), "sheet", o.prefix);
       if (css === null) continue;
       out += `<style>${css}</style>`;
       continue;
     }
     if (textOnly) continue; // inside <title>/<desc> the browser parses HTML: emit text only
-    out += `<${canon}${cleanAttrs(tag.attrs)}${tag.selfClosing ? "/" : ""}>`;
-    if (!tag.selfClosing) stack.push(canon);
+    const open = `<${canon}${attrString(cleanAttrList(tag.attrs, o))}`;
+    if (tag.selfClosing) {
+      // never emit self-closing title/desc: the browser would switch parsing mode for what follows
+      out += canon === "title" || canon === "desc" ? `${open}></${canon}>` : `${open}/>`;
+      if (!icon && canon === "svg" && stack.length === 0) done = true;
+    } else {
+      out += `${open}>`;
+      stack.push(canon);
+    }
   }
-  while (stack.length) out += `</${stack.pop()}>`;
-  return out;
+  while (stack.length) {
+    const n = stack.pop()!;
+    if (!(icon && stack.length === 0)) out += `</${n}>`;
+  }
+  return { out, rootAttrs };
+}
+
+/** Sanitise a whole SVG document (or fragment) for embedding in HTML. */
+export function sanitizeSvg(input: string): string {
+  return run(input, {}).out;
+}
+
+/**
+ * Sanitise and namespace one vendor icon in isolation. Returns the root's attributes and the balanced inner
+ * markup (root element itself not included), or null if the input has no root <svg>.
+ */
+export function sanitizeIcon(raw: string, prefix: string): { attrs: AttrOut[]; inner: string } | null {
+  const r = run(raw, { prefix, stripHooks: true, icon: true });
+  return r.rootAttrs ? { attrs: r.rootAttrs, inner: r.out } : null;
 }

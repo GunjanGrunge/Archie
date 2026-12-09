@@ -19,9 +19,12 @@ describe.runIf(existsSync(CACHE))("real icon pack through embedIcon + sanitizeSv
     const cat = buildCatalog(CACHE, defaultAliasesPath());
     const lossy: string[] = [];
     const malformed: string[] = [];
+    const unmatchedIcons: string[] = [];
+    const unprefixed: string[] = [];
     let n = 0;
     for (const e of cat.list()) {
-      const embedded = embedIcon(cat.svg(e.id), "i0-", 0, 0, 56);
+      const raw = cat.svg(e.id);
+      const embedded = embedIcon(raw, "i0-", 0, 0, 56);
       if (!embedded) continue;
       n++;
       const out = sanitizeSvg(embedded);
@@ -30,9 +33,19 @@ describe.runIf(existsSync(CACHE))("real icon pack through embedIcon + sanitizeSv
       }
       if (XMLValidator.validate(out) !== true) malformed.push(e.id);
       expect(sanitizeSvg(out)).toBe(out);
+      // every class selector kept in a rule must still match a class on some element of the same icon
+      const unmatched = (markup: string, pfx: string) => {
+        const classes = new Set([...markup.matchAll(/\sclass="([^"]*)"/g)].flatMap((m) => m[1].split(/\s+/)));
+        const sel = [...markup.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)].flatMap((m) => [...m[1].matchAll(/\.([A-Za-z0-9_-]+)/g)].map((x) => x[1]));
+        return sel.filter((c) => !classes.has(c) && !pfx).length + sel.filter((c) => pfx && !classes.has(c)).length;
+      };
+      if (unmatched(out, "i0-") > unmatched(raw, "")) unmatchedIcons.push(e.id);
+      if (/<style\b[^>]*>[\s\S]*?<\/style>/.test(out) && /(^|[\s>}{,])[.#](?!i0-)[A-Za-z]/.test([...out.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1].replace(/\{[^}]*\}/g, "{}")).join("\n"))) unprefixed.push(e.id);
     }
-    console.log(`icons checked: ${n}, lossy: ${lossy.length}, malformed: ${malformed.length}`);
+    console.log(`icons checked: ${n}, lossy: ${lossy.length}, malformed: ${malformed.length}, unmatched: ${unmatchedIcons.length}, unprefixed: ${unprefixed.length}`);
     expect(lossy.slice(0, 5)).toEqual([]);
     expect(malformed.slice(0, 5)).toEqual([]);
+    expect(unmatchedIcons.slice(0, 5)).toEqual([]);
+    expect(unprefixed.slice(0, 5)).toEqual([]);
   });
 });

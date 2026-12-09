@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "title": "Minimal",
+  "summary": "A tiny diagram",
+  "requirements": ["r1"],
+  "useCases": ["u1"],
+  "nodes": [
+    { "id": "fw", "label": "Firewall", "icon": "azure.firewall" },
+    { "id": "app", "label": "App", "icon": "azure.app-service" }
+  ],
+  "groups": [
+    { "id": "vnet", "label": "VNet", "provider": "azure", "kind": "vnet", "children": ["fw", "app"] }
+  ],
+  "edges": [{ "id": "e1", "from": "fw", "to": "app" }],
+  "assumptions": [],
+  "risks": [],
+  "openQuestions": []
+}

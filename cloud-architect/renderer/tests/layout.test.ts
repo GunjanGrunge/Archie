@@ -17,6 +17,18 @@ const inside = (inner: Box, outer: Box) =>
 const overlap = (a: Box, b: Box) =>
   a.x < b.x + b.w - EPS && b.x < a.x + a.w - EPS && a.y < b.y + b.h - EPS && b.y < a.y + a.h - EPS;
 
+const nearBox = (p: { x: number; y: number }, b: Box, tol = 2) =>
+  p.x >= b.x - tol && p.x <= b.x + b.w + tol && p.y >= b.y - tol && p.y <= b.y + b.h + tol &&
+  (Math.abs(p.x - b.x) <= tol || Math.abs(p.x - (b.x + b.w)) <= tol ||
+    Math.abs(p.y - b.y) <= tol || Math.abs(p.y - (b.y + b.h)) <= tol);
+
+function expectFinite(l: Awaited<ReturnType<typeof layoutDiagram>>) {
+  const nums: number[] = [l.width, l.height];
+  for (const b of [...Object.values(l.nodes), ...Object.values(l.groups)]) nums.push(b.x, b.y, b.w, b.h);
+  for (const pts of Object.values(l.edges)) for (const p of pts) nums.push(p.x, p.y);
+  for (const n of nums) expect(Number.isFinite(n)).toBe(true);
+}
+
 function boxOf(l: Awaited<ReturnType<typeof layoutDiagram>>, id: string): Box {
   return l.nodes[id] ?? l.groups[id];
 }
@@ -59,6 +71,31 @@ describe("layoutDiagram", () => {
         expect(p.y).toBeLessThanOrEqual(l.height + EPS);
       }
     }
+  });
+
+  it("anchors cross-hierarchy edges to their endpoint node borders", async () => {
+    const l = await layoutDiagram(nested);
+    for (const e of nested.edges) {
+      const pts = l.edges[e.id];
+      expect(nearBox(pts[0], l.nodes[e.from]), `${e.id} start`).toBe(true);
+      expect(nearBox(pts[pts.length - 1], l.nodes[e.to]), `${e.id} end`).toBe(true);
+    }
+  });
+
+  it("throws on group cycles and duplicate ids", async () => {
+    const cyc: Diagram = {
+      ...nested,
+      groups: [
+        { id: "a", label: "A", provider: "aws", kind: "vpc", children: ["b"] },
+        { id: "b", label: "B", provider: "aws", kind: "vpc", children: ["a"] },
+      ],
+    };
+    await expect(layoutDiagram(cyc)).rejects.toThrow(/^invalid diagram:.*"a"/);
+    const dup: Diagram = {
+      ...nested,
+      groups: [{ id: "web", label: "W", provider: "aws", kind: "vpc", children: [] }],
+    };
+    await expect(layoutDiagram(dup)).rejects.toThrow(/^invalid diagram:.*"web"/);
   });
 
   it("numbers nodes uniquely 1..N in reading order", async () => {
@@ -120,7 +157,12 @@ describe("layoutDiagram", () => {
     const t0 = Date.now();
     const l = await layoutDiagram(d);
     expect(Date.now() - t0).toBeLessThan(10000);
-    expect(JSON.stringify(l)).not.toMatch(/NaN|null/);
+    expectFinite(l);
+    for (const e of edges) {
+      const pts = l.edges[e.id];
+      expect(nearBox(pts[0], l.nodes[e.from]), `${e.id} start`).toBe(true);
+      expect(nearBox(pts[pts.length - 1], l.nodes[e.to]), `${e.id} end`).toBe(true);
+    }
     expect(Object.keys(l.nodes)).toHaveLength(120);
   }, 20000);
 });

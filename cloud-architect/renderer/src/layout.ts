@@ -61,6 +61,20 @@ export async function layoutDiagram(d: Diagram): Promise<Layout> {
     }
   }
 
+  const seen = new Set<string>();
+  for (const id of [...d.nodes.map((n) => n.id), ...d.groups.map((g) => g.id)]) {
+    if (seen.has(id)) throw new Error(`invalid diagram: duplicate id "${id}"`);
+    seen.add(id);
+  }
+  for (const g of d.groups) {
+    if (g.children.includes(g.id)) throw new Error(`invalid diagram: group cycle at "${g.id}"`);
+    const visited = new Set<string>([g.id]);
+    for (let p = parentOf.get(g.id); p !== undefined; p = parentOf.get(p)) {
+      if (visited.has(p)) throw new Error(`invalid diagram: group cycle at "${g.id}"`);
+      visited.add(p);
+    }
+  }
+
   const elkNodes = new Map<string, ElkNode>();
   for (const n of d.nodes) elkNodes.set(n.id, { id: n.id, width: NODE_W, height: NODE_H });
   for (const g of d.groups) {

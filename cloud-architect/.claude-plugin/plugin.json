@@ -1,0 +1,5 @@
+{
+  "name": "cloud-architect",
+  "version": "0.1.0",
+  "description": "Design solution architecture diagrams as JSON and render them to PNG, JPEG, HTML and PPTX."
+}

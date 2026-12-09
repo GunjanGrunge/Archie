@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "title": "Nested",
+  "summary": "Management group > subscription > VNet > two subnets",
+  "requirements": ["r1"],
+  "useCases": ["u1"],
+  "nodes": [
+    { "id": "user", "label": "Users", "icon": "generic.users" },
+    { "id": "fw", "label": "Firewall", "icon": "azure.firewall" },
+    { "id": "web", "label": "Web App", "icon": "azure.app-service" },
+    { "id": "api", "label": "API", "icon": "azure.app-service" },
+    { "id": "db", "label": "SQL", "icon": "azure.sql-database" },
+    { "id": "kv", "label": "Key Vault", "icon": "azure.key-vault" }
+  ],
+  "groups": [
+    { "id": "mg", "label": "Management Group", "provider": "azure", "kind": "management-group", "children": ["sub"] },
+    { "id": "sub", "label": "Subscription", "provider": "azure", "kind": "subscription", "children": ["vnet", "kv"] },
+    { "id": "vnet", "label": "VNet", "provider": "azure", "kind": "vnet", "children": ["snet-app", "snet-data", "fw"] },
+    { "id": "snet-app", "label": "App Subnet", "provider": "azure", "kind": "subnet", "children": ["web", "api"] },
+    { "id": "snet-data", "label": "Data Subnet", "provider": "azure", "kind": "subnet", "children": ["db"] }
+  ],
+  "edges": [
+    { "id": "e1", "from": "user", "to": "fw" },
+    { "id": "e2", "from": "fw", "to": "web" },
+    { "id": "e3", "from": "web", "to": "api" },
+    { "id": "e4", "from": "api", "to": "db" },
+    { "id": "e5", "from": "api", "to": "kv", "style": "dashed" }
+  ],
+  "assumptions": [],
+  "risks": [],
+  "openQuestions": [],
+  "securityNotes": [],
+  "costNotes": []
+}

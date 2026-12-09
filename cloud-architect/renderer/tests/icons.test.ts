@@ -449,7 +449,7 @@ describe("cli setup-icons", () => {
     expect(text).toMatch(/azure\D+3\b/);
   });
 
-  it("exits 1 with the setup-icons hint when offline and uncached", async () => {
+  it("exits 3 with the setup-icons hint when offline and uncached", async () => {
     const cacheDir = tempCache();
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("fetch failed")));
     vi.spyOn(console, "log").mockImplementation(() => {});
@@ -457,7 +457,7 @@ describe("cli setup-icons", () => {
     vi.spyOn(console, "error").mockImplementation((s?: unknown) => {
       err.push(String(s));
     });
-    expect(await main(["setup-icons", "--cache-dir", cacheDir])).toBe(1);
+    expect(await main(["setup-icons", "--cache-dir", cacheDir])).toBe(3);
     expect(err.join("\n")).toContain("setup-icons");
   });
 

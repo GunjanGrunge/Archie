@@ -1,30 +1,114 @@
 #!/usr/bin/env node
-import { realpathSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildCatalog, defaultAliasesPath } from "./icons/catalog.js";
+import { buildCatalog, defaultAliasesPath, type IconCatalog } from "./icons/catalog.js";
 import { defaultCacheDir, ensureIconPacks, IconSetupError, loadSources } from "./icons/fetch.js";
+import { layoutDiagram } from "./layout.js";
+import { renderSvg } from "./svg.js";
+import { validateDiagram, type Issue } from "./validate.js";
+import { toPng } from "./export/png.js";
+import { toJpeg } from "./export/jpeg.js";
+import { toHtml } from "./export/html.js";
+import { toPptx } from "./export/pptx.js";
+
+/** Exit codes: 0 success, 1 invalid diagram or unexpected error, 2 usage or unreadable input, 3 icon setup failed. */
+const EXIT_INVALID = 1;
+const EXIT_USAGE = 2;
+const EXIT_ICONS = 3;
+
+const FORMATS = ["png", "jpeg", "html", "pptx"] as const;
+type Format = (typeof FORMATS)[number];
 
 type Command = {
   summary: string;
+  usage: string;
   run: (args: string[]) => Promise<number>;
 };
 
-const notImplemented = (name: string) => async (): Promise<number> => {
-  console.error(`${name}: not implemented yet`);
-  return 1;
-};
+class UsageError extends Error {}
+
+/** Splits `args` into positionals and `--name value` / `--name=value` options (only the names in `known`). */
+function parseArgs(args: string[], known: string[]): { positional: string[]; options: Map<string, string> } {
+  const positional: string[] = [];
+  const options = new Map<string, string>();
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (!a.startsWith("--")) {
+      positional.push(a);
+      continue;
+    }
+    const eq = a.indexOf("=");
+    const name = eq === -1 ? a.slice(2) : a.slice(2, eq);
+    if (!known.includes(name)) throw new UsageError(`unknown option --${name}`);
+    const value = eq === -1 ? args[++i] : a.slice(eq + 1);
+    if (value === undefined || value === "") throw new UsageError(`--${name} needs a value`);
+    options.set(name, value);
+  }
+  return { positional, options };
+}
+
+/**
+ * File name stem for a diagram title: lower case, every run of characters that are not letters or digits
+ * (in any script, so CJK and accented titles stay readable) becomes `-`, trimmed, at most 80 characters;
+ * `diagram` when nothing is left.
+ */
+export function slugify(title: string): string {
+  const slug = title
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\p{M}]+/gu, "-")
+    .replace(/^-+|-+$/g, "");
+  const cut = [...slug].slice(0, 80).join("").replace(/-+$/, "");
+  return cut || "diagram";
+}
+
+/** Reads and parses a JSON file; problems become a one-line message. */
+function readJson(path: string): { value: unknown } | { error: string } {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    const why = code === "ENOENT" ? "file not found" : code === "EISDIR" ? "it is a folder" : (err as Error).message;
+    return { error: `Cannot read diagram file "${path}": ${why}` };
+  }
+  try {
+    return { value: JSON.parse(text.replace(/^﻿/, "")) };
+  } catch (err) {
+    return { error: `Invalid JSON in "${path}": ${(err as Error).message.split("\n")[0]}` };
+  }
+}
+
+const severity = (i: Issue) => (i.code === "unknown-icon" ? "warning" : "error");
+const issueLine = (i: Issue) => `${severity(i)} ${i.code} ${i.ref ?? "-"} ${i.message}`;
+
+function hasInstalledPacks(catalog: IconCatalog): boolean {
+  return (["azure", "aws", "gcp"] as const).some((p) => catalog.list(p).length > 0);
+}
+
+function parseFormats(raw: string | undefined): Format[] {
+  if (raw === undefined) return [...FORMATS];
+  const asked = raw
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  const unknown = asked.filter((f) => !(FORMATS as readonly string[]).includes(f));
+  if (unknown.length || asked.length === 0) {
+    throw new UsageError(
+      `unknown format${unknown.length === 1 ? "" : "s"} ${unknown.map((f) => `"${f}"`).join(", ") || "(none given)"}; ` +
+        `valid formats are ${FORMATS.join(", ")} (comma-separated, e.g. --formats png,pptx)`,
+    );
+  }
+  return FORMATS.filter((f) => asked.includes(f));
+}
+
+// ---------------------------------------------------------------------------
 
 async function setupIcons(args: string[]): Promise<number> {
-  let cacheDir = defaultCacheDir();
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === "--cache-dir" && args[i + 1] !== undefined) cacheDir = args[++i];
-    else {
-      console.error(`setup-icons: unexpected argument ${args[i]}\nUsage: setup-icons [--cache-dir <dir>]`);
-      return 2;
-    }
-  }
-  cacheDir = resolve(cacheDir);
+  const { positional, options } = parseArgs(args, ["cache-dir"]);
+  if (positional.length) throw new UsageError(`unexpected argument ${positional[0]}`);
+  const cacheDir = resolve(options.get("cache-dir") ?? defaultCacheDir());
   const sources = loadSources();
   console.log(`Installing official icon packs into ${cacheDir}`);
   try {
@@ -32,7 +116,7 @@ async function setupIcons(args: string[]): Promise<number> {
   } catch (err) {
     if (err instanceof IconSetupError) {
       console.error(err.message);
-      return 1;
+      return EXIT_ICONS;
     }
     throw err;
   }
@@ -45,17 +129,112 @@ async function setupIcons(args: string[]): Promise<number> {
   return 0;
 }
 
+async function validate(args: string[]): Promise<number> {
+  const { positional, options } = parseArgs(args, ["cache-dir"]);
+  if (positional.length !== 1) throw new UsageError("expected exactly one diagram file");
+  const input = readJson(positional[0]);
+  if ("error" in input) {
+    console.error(input.error);
+    return EXIT_USAGE;
+  }
+  // Validation never downloads: it checks icons against whatever packs are already installed.
+  const cacheDir = resolve(options.get("cache-dir") ?? defaultCacheDir());
+  const catalog = buildCatalog(cacheDir, defaultAliasesPath());
+  const checkIcons = hasInstalledPacks(catalog);
+  const result = validateDiagram(input.value, checkIcons ? (id) => catalog.resolve(id) !== undefined : () => true);
+  for (const issue of result.issues) console.log(issueLine(issue));
+  if (!checkIcons) {
+    console.warn(`Note: no icon packs are installed in "${cacheDir}", so icon IDs were not checked. Run \`cloud-architect setup-icons\` once.`);
+  }
+  const errors = result.issues.filter((i) => severity(i) === "error").length;
+  const warnings = result.issues.length - errors;
+  if (!result.ok) {
+    console.log(`Invalid diagram: ${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"}.`);
+    return EXIT_INVALID;
+  }
+  console.log(`Diagram is valid${warnings ? ` (${warnings} warning${warnings === 1 ? "" : "s"})` : ""}.`);
+  return 0;
+}
+
+async function render(args: string[]): Promise<number> {
+  const { positional, options } = parseArgs(args, ["formats", "out", "cache-dir"]);
+  if (positional.length !== 1) throw new UsageError("expected exactly one diagram file");
+  const outOption = options.get("out");
+  if (outOption === undefined) throw new UsageError("--out <dir> is required");
+  const formats = parseFormats(options.get("formats"));
+
+  const input = readJson(positional[0]);
+  if ("error" in input) {
+    console.error(input.error);
+    return EXIT_USAGE;
+  }
+
+  const cacheDir = resolve(options.get("cache-dir") ?? defaultCacheDir());
+  try {
+    await ensureIconPacks({ cacheDir, sources: loadSources(), onWarning: (message) => console.warn(message) });
+  } catch (err) {
+    if (err instanceof IconSetupError) {
+      console.error(err.message);
+      return EXIT_ICONS;
+    }
+    throw err;
+  }
+  const catalog = buildCatalog(cacheDir, defaultAliasesPath());
+
+  const result = validateDiagram(input.value, (id) => catalog.resolve(id) !== undefined);
+  if (!result.ok || !result.diagram) {
+    for (const issue of result.issues.filter((i) => severity(i) === "error")) console.error(issueLine(issue));
+    console.error("Nothing was rendered: fix the errors above and run render again.");
+    return EXIT_INVALID;
+  }
+  const d = result.diagram;
+
+  const layout = await layoutDiagram(d);
+  // Stand-alone images stay clean; HTML and the deck show number badges that match their component lists.
+  const wantsPlain = formats.includes("png") || formats.includes("jpeg");
+  const wantsNumbered = formats.includes("html") || formats.includes("pptx");
+  const plain = wantsPlain ? renderSvg(d, layout, catalog) : undefined;
+  const numbered = wantsNumbered ? renderSvg(d, layout, catalog, { showNumbers: true }) : undefined;
+  const missing = (plain ?? numbered)!.missingIcons;
+
+  const files: [Format, Buffer | string][] = [];
+  for (const f of formats) {
+    if (f === "png") files.push([f, await toPng(plain!.svg)]);
+    else if (f === "jpeg") files.push([f, await toJpeg(plain!.svg)]);
+    else if (f === "html") files.push([f, toHtml(d, numbered!.svg, layout.numbering)]);
+    else files.push([f, await toPptx(d, await toPng(numbered!.svg), layout.numbering)]);
+  }
+
+  const outDir = resolve(outOption);
+  mkdirSync(outDir, { recursive: true });
+  const stem = slugify(d.title);
+  console.log("Wrote:");
+  for (const [ext, data] of files) {
+    const path = join(outDir, `${stem}.${ext}`);
+    writeFileSync(path, data);
+    console.log(`  ${path}`);
+  }
+  if (missing.length) {
+    console.log(`Missing icons (drawn as a generic shape): ${missing.join(", ")}`);
+    console.log("Use `cloud-architect validate` to see which nodes use them.");
+  }
+  return 0;
+}
+
 const commands: Record<string, Command> = {
   render: {
     summary: "Render a diagram JSON file to png, jpeg, html or pptx",
-    run: notImplemented("render"),
+    usage: "render <diagram.json> --out <dir> [--formats png,jpeg,html,pptx] [--cache-dir <dir>]",
+    run: render,
   },
   validate: {
     summary: "Validate a diagram JSON file against the schema",
-    run: notImplemented("validate"),
+    usage: "validate <diagram.json> [--cache-dir <dir>]",
+    run: validate,
   },
   "setup-icons": {
     summary: "Download and prepare cloud provider icon packs",
+    usage: "setup-icons [--cache-dir <dir>]",
     run: setupIcons,
   },
 };
@@ -63,7 +242,7 @@ const commands: Record<string, Command> = {
 function helpText(): string {
   const lines = ["Usage: cloud-architect <command> [options]", "", "Commands:"];
   for (const [name, c] of Object.entries(commands)) {
-    lines.push(`  ${name.padEnd(12)}${c.summary}`);
+    lines.push(`  ${name.padEnd(12)}${c.summary}`, `  ${"".padEnd(12)}  ${c.usage}`);
   }
   lines.push("", "Options:", "  --help      Show this help");
   return lines.join("\n");
@@ -79,9 +258,30 @@ export async function main(argv: string[]): Promise<number> {
   if (!command) {
     console.error(`Unknown command: ${name}\n`);
     console.error(helpText());
-    return 2;
+    return EXIT_USAGE;
   }
-  return command.run(rest);
+  try {
+    return await command.run(rest);
+  } catch (err) {
+    if (!(err instanceof UsageError)) throw err;
+    console.error(`${name}: ${err.message}\nUsage: cloud-architect ${command.usage}`);
+    return EXIT_USAGE;
+  }
+}
+
+/**
+ * Runs `mainFn` and turns an unexpected error into a one-line message and exit code 1
+ * (the stack is printed only when CLOUD_ARCHITECT_DEBUG is set).
+ */
+export async function runCli(argv: string[], mainFn: (argv: string[]) => Promise<number> = main): Promise<number> {
+  try {
+    return await mainFn(argv);
+  } catch (err) {
+    const debug = Boolean(process.env.CLOUD_ARCHITECT_DEBUG);
+    const message = err instanceof Error ? (debug && err.stack ? err.stack : err.message) : String(err);
+    console.error(`Error: ${message}`);
+    return 1;
+  }
 }
 
 function isEntryPoint(): boolean {
@@ -95,7 +295,7 @@ function isEntryPoint(): boolean {
 }
 
 if (isEntryPoint()) {
-  main(process.argv.slice(2)).then((code) => {
+  runCli(process.argv.slice(2)).then((code) => {
     process.exitCode = code;
   });
 }

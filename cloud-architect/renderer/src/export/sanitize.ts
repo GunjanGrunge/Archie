@@ -1,0 +1,344 @@
+/**
+ * Allow-list SVG sanitiser: a single-pass, character-level tokeniser (no regex tag matching).
+ *
+ * Only elements and attributes on the allow-lists below are ever emitted; everything else is dropped
+ * or turned into inert text. Every `<` that is not the start of an emitted tag is written as `&lt;`,
+ * all attribute values are decoded and re-encoded in double quotes, and CSS is inspected after
+ * entity and CSS-escape decoding.
+ */
+
+const ELEMENTS = [
+  "svg", "g", "defs", "symbol", "use", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon",
+  "text", "tspan", "title", "desc", "linearGradient", "radialGradient", "stop", "clipPath", "mask", "pattern",
+  "filter", "marker", "style",
+  "feBlend", "feColorMatrix", "feComponentTransfer", "feComposite", "feConvolveMatrix", "feDiffuseLighting",
+  "feDisplacementMap", "feDistantLight", "feDropShadow", "feFlood", "feFuncA", "feFuncB", "feFuncG", "feFuncR",
+  "feGaussianBlur", "feMerge", "feMergeNode", "feMorphology", "feOffset", "fePointLight", "feSpecularLighting",
+  "feSpotLight", "feTile", "feTurbulence",
+];
+const ELEMENT_MAP = new Map(ELEMENTS.map((e) => [e.toLowerCase(), e]));
+
+/** Elements whose content (up to the matching end tag) is dropped along with the tag. */
+const RAW_DROP = new Set([
+  "script", "foreignobject", "iframe", "object", "embed", "noscript", "template", "textarea", "xmp",
+  "noembed", "noframes", "plaintext", "math", "metadata", "audio", "video", "canvas", "applet", "frameset",
+  "select", "set", "animate", "animatetransform", "animatemotion",
+]);
+
+const ATTRS = [
+  "class", "id", "style", "transform", "d", "points", "x", "y", "width", "height", "cx", "cy", "r", "rx", "ry",
+  "x1", "x2", "y1", "y2", "dx", "dy", "viewBox", "preserveAspectRatio", "opacity", "offset", "gradientUnits",
+  "gradientTransform", "clip-path", "mask", "filter", "text-anchor", "dominant-baseline", "alignment-baseline",
+  "baseline-shift", "paint-order", "role", "tabindex", "overflow", "visibility", "display", "clip-rule",
+  "shape-rendering", "text-rendering", "vector-effect", "letter-spacing", "word-spacing", "text-decoration",
+  "textLength", "lengthAdjust", "spreadMethod", "fx", "fy", "fr", "markerWidth", "markerHeight", "markerUnits",
+  "refX", "refY", "orient", "filterUnits", "primitiveUnits", "clipPathUnits", "maskUnits", "maskContentUnits",
+  "patternUnits", "patternContentUnits", "patternTransform", "in", "in2", "result", "stdDeviation", "values",
+  "type", "mode", "k1", "k2", "k3", "k4", "operator", "surfaceScale", "diffuseConstant", "specularConstant",
+  "specularExponent", "azimuth", "elevation", "baseFrequency", "numOctaves", "seed", "order", "kernelMatrix",
+  "scale", "xChannelSelector", "yChannelSelector", "tableValues", "slope", "intercept", "amplitude", "exponent",
+  "radius", "edgeMode", "divisor", "bias", "targetX", "targetY", "preserveAlpha", "stitchTiles", "z",
+  "limitingConeAngle", "pointsAtX", "pointsAtY", "pointsAtZ", "version", "xmlns", "xmlns:xlink",
+  "href", "xlink:href", "xml:space",
+];
+const ATTR_MAP = new Map(ATTRS.map((a) => [a.toLowerCase(), a]));
+const ATTR_PREFIX = /^(?:fill|stroke|marker-|font-|aria-|data-|flood-|lighting-|stop-|color)[a-z0-9_.-]*$/;
+const NO_CSS_CHECK = /^(?:id|class|d|points|role|data-.*|aria-.*)$/;
+const XMLNS_VALUES: Record<string, string> = {
+  xmlns: "http://www.w3.org/2000/svg",
+  "xmlns:xlink": "http://www.w3.org/1999/xlink",
+};
+
+const isWs = (c: string | undefined) => c === " " || c === "\t" || c === "\n" || c === "\f" || c === "\r";
+const isAlpha = (c: string | undefined) => c !== undefined && ((c >= "a" && c <= "z") || (c >= "A" && c <= "Z"));
+const asciiLower = (s: string) => s.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿\uD800-\uDFFF]/g;
+
+/* ------------------------------ entities ------------------------------- */
+
+const NAMED: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+
+function cp(n: number): string {
+  if (!Number.isFinite(n) || n <= 0 || n > 0x10ffff || (n >= 0xd800 && n <= 0xdfff)) return "�";
+  return String.fromCodePoint(n);
+}
+
+function decodeEntities(s: string): string {
+  return s.replace(/&(?:#[xX]([0-9a-fA-F]{1,8});?|#([0-9]{1,10});?|(amp|lt|gt|quot|apos);)/g, (_m, h, d, n) =>
+    n ? NAMED[n] : cp(h ? parseInt(h, 16) : parseInt(d, 10)),
+  );
+}
+
+function stripControl(s: string): string {
+  return s.replace(CONTROL, "");
+}
+
+function escAttr(s: string): string {
+  return stripControl(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+/** Text node: keep well-formed entity references, escape everything else. */
+function escText(s: string): string {
+  return stripControl(s)
+    .replace(/&(?!(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});)/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+/* --------------------------------- CSS --------------------------------- */
+
+function cssUnescape(s: string): string {
+  return s
+    .replace(/\\([0-9a-fA-F]{1,6})[ \t\n\r\f]?/g, (_m, h) => cp(parseInt(h, 16)))
+    .replace(/\\\r?\n/g, "")
+    .replace(/\\([\s\S])/g, "$1");
+}
+
+const CSS_BAD = [
+  "@import", "image-set(", "expression(", "javascript:", "vbscript:", "behavior", "-moz-binding",
+  "image(", "src(", "cross-fade(", "element(", "paint(", "attr(",
+];
+
+/** True when the (decoded) CSS text could load an external resource or run script. */
+function cssBad(text: string): boolean {
+  const t = asciiLower(cssUnescape(text)).replace(CONTROL, "");
+  if (CSS_BAD.some((b) => t.includes(b))) return true;
+  const re = /url\s*\(\s*(["']?)\s*(.?)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(t))) if (m[2] !== "#") return true;
+  return false;
+}
+
+/**
+ * Split decoded CSS into top-level statements (declarations, rules, at-rules). Returns null if the
+ * text cannot be parsed safely (unterminated comment/string, unbalanced braces or parens).
+ */
+function cssStatements(css: string): string[] | null {
+  let text = "";
+  for (let i = 0; i < css.length; ) {
+    if (css[i] === "/" && css[i + 1] === "*") {
+      const e = css.indexOf("*/", i + 2);
+      if (e < 0) return null;
+      text += " ";
+      i = e + 2;
+    } else text += css[i++];
+  }
+  const out: string[] = [];
+  let start = 0;
+  let brace = 0;
+  let paren = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\\") i++;
+    else if (c === '"' || c === "'") {
+      let j = i + 1;
+      while (j < text.length && text[j] !== c) {
+        if (text[j] === "\\") j++;
+        else if (text[j] === "\n") return null;
+        j++;
+      }
+      if (j >= text.length) return null;
+      i = j;
+    } else if (c === "(") paren++;
+    else if (c === ")") {
+      if (--paren < 0) return null;
+    } else if (c === "{") brace++;
+    else if (c === "}") {
+      if (--brace < 0) return null;
+      if (brace === 0 && paren === 0) {
+        out.push(text.slice(start, i + 1));
+        start = i + 1;
+      }
+    } else if (c === ";" && brace === 0 && paren === 0) {
+      out.push(text.slice(start, i + 1));
+      start = i + 1;
+    }
+  }
+  if (brace !== 0 || paren !== 0) return null;
+  if (text.slice(start).trim()) out.push(text.slice(start));
+  return out;
+}
+
+function cleanCss(raw: string): string | null {
+  const stmts = cssStatements(decodeEntities(raw));
+  if (!stmts) return null;
+  const kept = stmts
+    .map((s) => s.trim())
+    .filter((s) => s && !s.includes("<") && !cssBad(s))
+    .map((s) => stripControl(s).replace(/&/g, "&amp;").replace(/>/g, "&gt;"));
+  return kept.join("\n");
+}
+
+/* ------------------------------ tokeniser ------------------------------ */
+
+interface Tag {
+  end: number;
+  name: string;
+  isEnd: boolean;
+  selfClosing: boolean;
+  attrs: Array<{ name: string; value: string }>;
+}
+
+/** Parse a tag starting at `s[start] === "<"` per the HTML tokeniser rules; null if unterminated. */
+function parseTag(s: string, start: number): Tag | null {
+  let i = start + 1;
+  const isEnd = s[i] === "/";
+  if (isEnd) i++;
+  const ns = i;
+  while (i < s.length && !isWs(s[i]) && s[i] !== "/" && s[i] !== ">") i++;
+  const name = s.slice(ns, i);
+  const attrs: Tag["attrs"] = [];
+  for (;;) {
+    while (i < s.length && (isWs(s[i]) || (s[i] === "/" && s[i + 1] !== ">"))) i++;
+    if (i >= s.length) return null;
+    if (s[i] === ">") return { end: i + 1, name, isEnd, selfClosing: false, attrs };
+    if (s[i] === "/") return { end: i + 2, name, isEnd, selfClosing: true, attrs };
+    const as = i++;
+    while (i < s.length && !isWs(s[i]) && s[i] !== "/" && s[i] !== ">" && s[i] !== "=") i++;
+    const aname = s.slice(as, i);
+    let j = i;
+    while (j < s.length && isWs(s[j])) j++;
+    let value = "";
+    if (s[j] === "=") {
+      i = j + 1;
+      while (i < s.length && isWs(s[i])) i++;
+      const q = s[i];
+      if (q === '"' || q === "'") {
+        const e = s.indexOf(q, i + 1);
+        if (e < 0) return null;
+        value = s.slice(i + 1, e);
+        i = e + 1;
+      } else {
+        const vs = i;
+        while (i < s.length && !isWs(s[i]) && s[i] !== ">") i++;
+        if (i >= s.length) return null;
+        value = s.slice(vs, i);
+      }
+    }
+    attrs.push({ name: aname, value });
+  }
+}
+
+/** Index just after the end tag matching `name` (or end of input). */
+function skipRaw(s: string, low: string, from: number, name: string): { body: number; next: number } {
+  const needle = "</" + name;
+  let k = from;
+  for (;;) {
+    k = low.indexOf(needle, k);
+    if (k < 0) return { body: s.length, next: s.length };
+    const after = low[k + needle.length];
+    if (after === undefined || isWs(after) || after === "/" || after === ">") {
+      const e = s.indexOf(">", k);
+      return { body: k, next: e < 0 ? s.length : e + 1 };
+    }
+    k += needle.length;
+  }
+}
+
+function cleanAttrs(attrs: Tag["attrs"]): string {
+  const seen = new Set<string>();
+  let out = "";
+  for (const { name, value } of attrs) {
+    const lname = asciiLower(name);
+    if (seen.has(lname)) continue;
+    seen.add(lname);
+    const canon = ATTR_MAP.get(lname) ?? (ATTR_PREFIX.test(lname) ? lname : undefined);
+    if (!canon) continue;
+    let v: string;
+    if (canon === "xmlns" || canon === "xmlns:xlink") {
+      if (value !== XMLNS_VALUES[canon]) continue;
+      v = value;
+    } else if (canon === "href" || canon === "xlink:href") {
+      v = decodeEntities(value).replace(/[\s\u0000-\u001f]+/g, "");
+      if (!v.startsWith("#") || cssBad(v)) continue;
+    } else if (canon === "style") {
+      const c = cleanCss(value);
+      if (!c) continue;
+      v = c.replace(/&amp;/g, "&").replace(/&gt;/g, ">").replace(/\n/g, " ");
+    } else {
+      v = decodeEntities(value);
+      if (!NO_CSS_CHECK.test(canon) && cssBad(v)) continue;
+    }
+    out += ` ${canon}="${escAttr(v)}"`;
+  }
+  return out;
+}
+
+export function sanitizeSvg(input: string): string {
+  const s = input;
+  const low = asciiLower(s);
+  let out = "";
+  let i = 0;
+  while (i < s.length) {
+    if (s[i] !== "<") {
+      let e = s.indexOf("<", i);
+      if (e < 0) e = s.length;
+      out += escText(s.slice(i, e));
+      i = e;
+      continue;
+    }
+    const n1 = s[i + 1];
+    if (n1 === "!" || n1 === "?") {
+      if (s.startsWith("<!--", i)) {
+        let e: number;
+        if (s.startsWith("<!-->", i)) e = i + 5;
+        else if (s.startsWith("<!--->", i)) e = i + 6;
+        else {
+          const a = s.indexOf("-->", i + 4);
+          const b = s.indexOf("--!>", i + 4);
+          const c = [a, b].filter((x) => x >= 0);
+          e = c.length ? Math.min(...c) + (Math.min(...c) === a ? 3 : 4) : s.length;
+        }
+        i = e;
+        continue;
+      }
+      if (s.startsWith("<![CDATA[", i)) {
+        const e = s.indexOf("]]>", i + 9);
+        i = e < 0 ? s.length : e + 3;
+        continue;
+      }
+      if (n1 === "?" || low.startsWith("<!doctype", i)) {
+        const e = s.indexOf(">", i);
+        i = e < 0 ? s.length : e + 1;
+        continue;
+      }
+      out += "&lt;";
+      i++;
+      continue;
+    }
+    if (!(isAlpha(n1) || (n1 === "/" && isAlpha(s[i + 2])))) {
+      out += "&lt;";
+      i++;
+      continue;
+    }
+    const tag = parseTag(s, i);
+    if (!tag) {
+      out += "&lt;";
+      i++;
+      continue;
+    }
+    const lname = asciiLower(tag.name);
+    const canon = ELEMENT_MAP.get(lname);
+    i = tag.end;
+    if (!canon) {
+      if (!tag.isEnd && !tag.selfClosing && RAW_DROP.has(lname)) i = skipRaw(s, low, i, lname).next;
+      continue;
+    }
+    if (tag.isEnd) {
+      out += `</${canon}>`;
+      continue;
+    }
+    if (canon === "style") {
+      if (tag.selfClosing) continue;
+      const r = skipRaw(s, low, i, "style");
+      const css = cleanCss(s.slice(i, r.body));
+      i = r.next;
+      if (css === null) continue;
+      out += `<style>${css}</style>`;
+      continue;
+    }
+    out += `<${canon}${cleanAttrs(tag.attrs)}${tag.selfClosing ? "/" : ""}>`;
+  }
+  return out;
+}

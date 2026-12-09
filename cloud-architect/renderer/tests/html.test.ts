@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { writeFileSync } from "node:fs";
-import { toHtml } from "../src/export/html.js";
+import { XMLParser, XMLValidator } from "fast-xml-parser";
+import { toHtml, sanitizeSvg } from "../src/export/html.js";
 import { renderSvg } from "../src/svg.js";
 import { layoutDiagram } from "../src/layout.js";
 import type { IconCatalog, IconEntry } from "../src/icons/catalog.js";
@@ -10,6 +11,68 @@ const ICON =
   '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 18 18">' +
   '<defs><linearGradient id="a"><stop offset="0" stop-color="#123456"/></linearGradient></defs>' +
   '<path fill="url(#a)" d="M1 1L17 1L9 17z"/><use xlink:href="#a"/></svg>';
+
+const OK_ELEMENTS = /^(?:svg|g|defs|symbol|use|path|rect|circle|ellipse|line|polyline|polygon|text|tspan|title|desc|linearGradient|radialGradient|stop|clipPath|mask|pattern|filter|marker|style|fe[A-Za-z]+)$/;
+
+/** Strict inertness check over sanitised markup. */
+function assertInert(out: string): void {
+  const TAG = /<(\/?)([A-Za-z][^\s>\/]*)((?:\s+[^\s=>\/"]+="[^"<>]*")*)\s*\/?>/g;
+  for (const m of out.matchAll(TAG)) {
+    expect(m[2], `element in ${out}`).toMatch(OK_ELEMENTS);
+    for (const a of m[3].matchAll(/\s+([^\s=]+)="/g)) expect(a[1], `attribute in ${out}`).not.toMatch(/^on/i);
+  }
+  // everything that is not a well-formed allowed tag must be free of raw angle brackets
+  expect(out.replace(TAG, ""), `stray markup in ${out}`).not.toMatch(/[<>]/);
+  expect(out).not.toMatch(/javascript\s*:/i);
+  expect(out).not.toMatch(/@import|image-set|srcset/i);
+  // no attribute value or url() points anywhere but the same document (xmlns declarations excepted)
+  const markup = [...out.matchAll(TAG)].map((m) => m[0]).join("") + (out.match(/<style>[\s\S]*?<\/style>/g) ?? []).join("");
+  const noNs = markup.replace(/xmlns(?::xlink)?="[^"]*"/g, "");
+  expect(noNs).not.toMatch(/https?:\/\//i);
+  expect(noNs).not.toMatch(/data:/i);
+  for (const m of noNs.matchAll(/url\(\s*["']?\s*(.)/gi)) expect(m[1]).toBe("#");
+  for (const m of noNs.matchAll(/href="([^"]*)"/g)) expect(m[1].startsWith("#")).toBe(true);
+}
+
+/** The sanitised diagram fragment inside the page. */
+function diagramFragment(html: string): string {
+  const open = '<div class="diagram">';
+  return html.slice(html.indexOf(open) + open.length, html.indexOf("</div>\n<aside"));
+}
+
+const PAYLOADS: string[] = [
+  "<scr<script>ipt>alert(1)</scr<script>ipt>",
+  "<scr<iframe>ipt>alert(1)</scr<iframe>ipt>",
+  "<scr<set/>ipt>alert(1)</scr<set/>ipt>",
+  '<svg x=a"b onload=alert(1)>',
+  '<img x=a"b src=x onerror=alert(1)>',
+  '<!a <g x="><img src=x onerror=alert(1)>">',
+  '</1 <g x="><img src=x onerror=alert(1)>">',
+  '<?a <g x="?><img src=x onerror=alert(1)>">',
+  '<p><style><g x="</style><img src=x onerror=alert(1)>">',
+  "<svg><img src=x onerror=alert(1) ",
+  '<img src="https://evil.example/t.png">',
+  '<img srcset="https://evil.example/t.png 1x">',
+  "<p><video poster=https://evil.example/p.png src=https://evil.example/v.mp4>",
+  '<meta http-equiv="refresh" content="0;url=https://evil.example/">',
+  '<p><form action="https://evil.example/"><input type="password">',
+  "<style>.c{background:\\75 rl(https://evil.example/x.png)}</style>",
+  '<style>@\\69mport "https://evil.example/a.css";</style>',
+  '<style>.c{background:image-set("https://evil.example/x.png" 1x)}</style>',
+  "<g style=\"background-image:image-set('https://evil.example/x.png' 1x)\"/>",
+  "<SCRIPT>alert(1)</SCRIPT>",
+  '<svg ONLOAD="alert(1)"><g OnClick=alert(2)>',
+  '<svg on\nload="alert(1)">',
+  '<svg on/*x*/load="alert(1)">',
+  '<svg on\u0000load="alert(1)" \u0000onclick=x()><scr\u0000ipt>alert(1)</script>',
+  '<a href=" &#106;avascript:alert(1)">x</a>',
+  '<use href="data:image/svg+xml;base64,AAAA"/>',
+  "<animate attributeName=href values=javascript:alert(1)>",
+  "<!-- --><script>alert(1)</script>",
+  "<![CDATA[<script>alert(1)</script>]]>",
+  '<g style="fill:&#117;rl(https://evil.example/a)"/>',
+  '<rect fill="\\75rl(https://evil.example/a)"/>',
+];
 
 function catalog(): IconCatalog {
   const entry = (id: string): IconEntry => ({ id, provider: "azure", label: id, file: id });
@@ -136,39 +199,77 @@ describe("toHtml", () => {
       '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 10 10" onload="x()">' +
       "<script>alert(1)</script><SCRIPT type='x'>alert(2)</SCRIPT>" +
       "<foreignObject><div>hi</div></foreignObject>" +
-      '<defs><linearGradient id="i0-a"/><style>@import url(https://evil.example/a.css);.c{fill:url(#i0-a);background:url(https://evil.example/b.png)}</style></defs>' +
+      '<defs><linearGradient id="i0-a"/><style>@import url(https://evil.example/a.css);.c{fill:url(#i0-a)}.d{background:url(https://evil.example/b.png)}</style></defs>' +
       '<a xlink:href="javascript:alert(1)"><text>x</text></a>' +
-      '<a href=" JaVa&#x73;cript:alert(3)"><text>y</text></a>' +
       '<image href="https://evil.example/x.png" width="1"/>' +
-      '<image xlink:href="data:image/png;base64,AAAA" width="1"/>' +
       '<animate attributeName="href" values="javascript:alert(4)"/>' +
       "<g data-node=\"n1\" onclick='x()' onmouseover = x()><use xlink:href=\"#i0-a\"/><rect fill=\"url(#i0-a)\" href=\"#i0-a\"/></g>" +
       "</svg>";
     const html = toHtml(diagram(), hostile, { n1: 1, n2: 2, n3: 3 });
-    const svg = html.slice(html.indexOf("<svg"), html.indexOf("</svg>") + 6);
-    expect(svg).not.toMatch(/alert\(/);
-    expect(svg).not.toMatch(/<script/i);
-    expect(svg).not.toMatch(/foreignObject/i);
-    expect(svg).not.toMatch(/\son\w+\s*=/i);
-    expect(svg).not.toMatch(/javascript\s*:/i);
+    const svg = html.slice(html.indexOf("<svg"), html.lastIndexOf("</svg>") + 6);
     expect(svg).not.toContain("evil.example");
-    expect(svg).not.toContain("data:image");
-    expect(svg).not.toMatch(/<animate/i);
-    expect(svg).not.toMatch(/@import/i);
-    expect(svg).toContain('xmlns="http://www.w3.org/2000/svg"');
     expect(svg).toContain('data-node="n1"');
     expect(svg).toContain('xlink:href="#i0-a"');
     expect(svg).toContain('href="#i0-a"');
     expect(svg).toContain("fill:url(#i0-a)");
     expect(svg).toContain('fill="url(#i0-a)"');
     expect(svg).toContain('viewBox="0 0 10 10"');
+    assertInert(svg);
     expect(html.match(/<script\b/gi)!.length).toBe(1);
   });
 
-  it("leaves a real rendered SVG intact", async () => {
+  it.each(PAYLOADS)("neutralises payload %#: %s", (payload) => {
+    const out = sanitizeSvg(payload);
+    assertInert(out);
+    expect(sanitizeSvg(out)).toBe(out); // idempotent
+    const html = toHtml(diagram(), payload, { n1: 1 });
+    const frag = diagramFragment(html);
+    assertInert(frag);
+    expect(html.match(/<script\b/gi)!.length).toBe(1);
+  });
+
+  it("is idempotent on a real rendered SVG and preserves it up to normalisation", async () => {
     const { svg, html } = await build(diagram());
-    const out = html.slice(html.indexOf("<svg"), html.lastIndexOf("</svg>") + 6);
-    expect(out).toBe(svg.slice(svg.indexOf("<svg")));
+    const once = sanitizeSvg(svg);
+    expect(sanitizeSvg(once)).toBe(once);
+    const p = new XMLParser({ ignoreAttributes: false });
+    expect(p.parse(once)).toEqual(p.parse(svg));
+    for (const k of ['data-node="n1"', 'data-group="g1"', 'href="#i0-a"', "url(#i0-a)", 'id="i0-a"']) expect(once).toContain(k);
+    expect(XMLValidator.validate(once)).toBe(true);
+    expect(html).toContain(once);
+  });
+
+  it("survives a hostile icon end to end (catalog -> renderSvg -> toHtml)", async () => {
+    const evilIcon =
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 18 18" onload="alert(1)">' +
+      "<scr<script>ipt>alert(1)</scr<script>ipt><script>alert(2)</script>" +
+      '<image href="https://evil.example/x.png"/><g onclick="x()"><path d="M1 1L17 1L9 17z" fill="url(https://evil.example/f)"/></g>' +
+      "<style>.c{background:\\75 rl(https://evil.example/x.png)}</style><img src=x onerror=alert(3)></svg>";
+    const entry: IconEntry = { id: "azure.a", provider: "azure", label: "a", file: "a" };
+    const cat: IconCatalog = { resolve: () => entry, has: () => true, svg: () => evilIcon, list: () => [entry] };
+    const d = diagram();
+    const l = await layoutDiagram(d);
+    const { svg } = renderSvg(d, l, cat, { showNumbers: true });
+    const html = toHtml(d, svg, l.numbering);
+    const frag = diagramFragment(html);
+    expect(frag).toContain('data-node="n1"');
+    assertInert(frag);
+    expect(html.match(/<script\b/gi)!.length).toBe(1);
+    expect(html).not.toContain("onerror");
+  });
+
+  it("stays inert and idempotent on randomly spliced fragments", () => {
+    const frags = ["<", ">", "<g ", "</g>", '"', "'", "=", " x=", " onclick=", "<script>", "</script>", "<style>", "</style>", "<!--", "-->",
+      "<![CDATA[", "]]>", "<?", "?>", "<!", "/", "&#106;", "&", "url(", "https://evil.example/", "#a", " href=", "<img src=x onerror=y>", "\\75 ", "{", "}", ";", "\u0000", "<svg", "<use", "<a"];
+    let seed = 12345;
+    const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    for (let n = 0; n < 400; n++) {
+      let s = "";
+      for (let k = 0, len = 3 + Math.floor(rnd() * 14); k < len; k++) s += frags[Math.floor(rnd() * frags.length)];
+      const out = sanitizeSvg(s);
+      assertInert(out);
+      expect(sanitizeSvg(out), s).toBe(out);
+    }
   });
 
   it.runIf(process.env.WRITE_SAMPLES === "1")("writes a sample", async () => {

@@ -1,4 +1,7 @@
 import type { Diagram } from "../schema.js";
+import { sanitizeSvg } from "./sanitize.js";
+
+export { sanitizeSvg };
 
 function esc(s: string): string {
   return String(s)
@@ -7,82 +10,6 @@ function esc(s: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
-}
-
-/* ---------------------------- SVG sanitiser ---------------------------- */
-
-/** Decode numeric character references and strip whitespace/control chars, to spot obfuscated schemes. */
-function normaliseValue(v: string): string {
-  return v
-    .replace(/&#x([0-9a-f]+);?/gi, (_, h) => String.fromCodePoint(Math.min(parseInt(h, 16), 0x10ffff)))
-    .replace(/&#(\d+);?/g, (_, n) => String.fromCodePoint(Math.min(parseInt(n, 10), 0x10ffff)))
-    .replace(/&(?:tab|newline|colon);/gi, (m) => (/colon/i.test(m) ? ":" : ""))
-    .replace(/[\s\u0000-\u001f]+/g, "")
-    .toLowerCase();
-}
-
-const DANGEROUS_ELEMENTS = ["script", "foreignObject", "iframe", "object", "embed"];
-const ANIMATION_TAGS = /^(?:animate|animateTransform|animateMotion|set)$/i;
-
-function cleanCss(css: string): string {
-  return css
-    .replace(/@import[^;{]*;?/gi, "")
-    .replace(/url\(\s*(["']?)\s*(?!#)[^)]*\)/gi, "url(about:blank)")
-    .replace(/expression\s*\(/gi, "blocked(");
-}
-
-const TAG_RE = /<(\/?)([A-Za-z][^\s>\/]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/g;
-const ATTR_RE = /([^\s"'=<>\/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+)))?/g;
-
-function cleanAttrs(raw: string): string {
-  const selfClose = /\/\s*$/.test(raw);
-  const body = selfClose ? raw.replace(/\/\s*$/, "") : raw;
-  let out = "";
-  for (const m of body.matchAll(ATTR_RE)) {
-    const name = m[1];
-    const hasValue = m[2] !== undefined || m[3] !== undefined || m[4] !== undefined;
-    const value = m[2] ?? m[3] ?? m[4] ?? "";
-    const lname = name.toLowerCase();
-    if (lname.startsWith("on")) continue;
-    if (lname === "href" || lname === "xlink:href") {
-      if (!/^#[^\s]*$/.test(value.trim())) continue;
-    }
-    if (lname === "attributename" && /^(?:xlink:)?href$/i.test(value.trim())) continue;
-    const norm = normaliseValue(value);
-    if (norm.includes("javascript:") || norm.includes("vbscript:")) continue;
-    let v = value;
-    if (lname === "style") v = cleanCss(v);
-    else if (/url\(\s*["']?\s*(?!#)/i.test(v)) v = cleanCss(v);
-    out += hasValue ? ` ${name}="${v.replace(/"/g, "&quot;")}"` : ` ${name}`;
-  }
-  return out + (selfClose ? "/" : "");
-}
-
-/**
- * Sanitise untrusted SVG markup (vendor icons are embedded verbatim by the renderer).
- * Removes script/foreignObject/iframe/object/embed and animation elements, `on*` attributes,
- * non-fragment href/xlink:href, external or javascript: references. Limits: this is a targeted
- * allow-the-benign filter over a trusted-shape SVG, not a full HTML5 parser; markup that is not
- * well-formed XML is not expected here.
- */
-export function sanitizeSvg(svg: string): string {
-  let s = svg.replace(/<!--[\s\S]*?-->/g, "").replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, (_, t) => esc(t));
-  for (const tag of DANGEROUS_ELEMENTS) {
-    s = s
-      .replace(new RegExp(`<${tag}\\b[^>]*?/>`, "gi"), "")
-      .replace(new RegExp(`<${tag}\\b[\\s\\S]*?</${tag}\\s*>`, "gi"), "")
-      .replace(new RegExp(`</?${tag}\\b[^>]*>`, "gi"), "");
-  }
-  // <style> contents first (they are raw text, not tags)
-  s = s.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style\s*>)/gi, (_, a, css, b) => a + cleanCss(css) + b);
-  // drop animation elements, which can set href/on* at runtime
-  s = s.replace(/<(animate|animateTransform|animateMotion|set)\b[\s\S]*?(?:\/>|<\/\1\s*>)/gi, "");
-  s = s.replace(TAG_RE, (m, close, name, attrs) => {
-    if (ANIMATION_TAGS.test(name)) return "";
-    if (close) return `</${name}>`;
-    return `<${name}${cleanAttrs(attrs)}>`;
-  });
-  return s.replace(/javascript\s*:/gi, "blocked:");
 }
 
 /* ------------------------------- HTML ---------------------------------- */
@@ -146,7 +73,7 @@ nodes.forEach(function(n){
   var id=n.getAttribute('data-node');
   if(!find(notes,'data-note',id))return;
   n.setAttribute('tabindex','0');n.setAttribute('role','button');
-  var ln=n.querySelector('text');if(ln)n.setAttribute('aria-label',ln.textContent);
+  var nt=find(notes,'data-note',id).querySelector('.lbl');if(nt)n.setAttribute('aria-label',nt.textContent);
   n.addEventListener('mouseenter',function(){activate(id,false)});
   n.addEventListener('mouseleave',clear);
   n.addEventListener('focus',function(){activate(id,false)});
@@ -186,7 +113,7 @@ export function toHtml(d: Diagram, svg: string, numbering: Record<string, number
     ? `<section><h2>Components</h2><ol class="notes">${numbered
         .map(
           ({ n, num }) =>
-            `<li data-note="${esc(n.id)}"><span class="num">${num ?? ""}</span><span><span class="lbl">${esc(n.label)}</span>` +
+            `<li data-note="${esc(n.id)}">${num === undefined ? "" : `<span class="num">${esc(String(num))}</span>`}<span><span class="lbl">${esc(n.label)}</span>` +
             (n.note ? `<span class="txt">${esc(n.note)}</span>` : "") +
             `</span></li>`,
         )

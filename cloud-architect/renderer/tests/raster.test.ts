@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -46,7 +46,7 @@ describe("toPng", () => {
     expect(dark).toBeGreaterThan(200);
   });
 
-  it("renders a real diagram that is not blank, and saves a sample", async () => {
+  it("renders a real diagram that is not blank (sample written when WRITE_SAMPLES=1)", async () => {
     const png = await toPng(await nestedSvg(), { width: 2400 });
     const img = PNG.sync.read(png);
     const colours = new Set<number>();
@@ -59,11 +59,9 @@ describe("toPng", () => {
     expect(colours.size).toBeGreaterThan(20);
     expect(nonWhite / (img.width * img.height)).toBeGreaterThan(0.01);
     const out = join(here, "..", "..", "..", ".superpowers", "sdd", "2026-12-09-solution-architecture-plugin");
-    try {
+    if (process.env.WRITE_SAMPLES === "1") {
       mkdirSync(out, { recursive: true });
       writeFileSync(join(out, "task-6-sample.png"), png);
-    } catch {
-      /* sample output is best-effort */
     }
   });
 
@@ -76,6 +74,34 @@ describe("toPng", () => {
     await expect(toPng(SIMPLE, { width: -5 })).rejects.toThrow(RangeError);
     await expect(toPng(SIMPLE, { width: 10.5 })).rejects.toThrow(RangeError);
     await expect(toJpeg(SIMPLE, { width: 0 })).rejects.toThrow(RangeError);
+  });
+
+  it("rejects absurd widths with RangeError before rendering", async () => {
+    await expect(toPng(SIMPLE, { width: 100000 })).rejects.toThrow(RangeError);
+    // within MAX_WIDTH but over the megapixel cap for a tall SVG
+    const tall = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="100" viewBox="0 0 10 100"/>';
+    await expect(toPng(tall, { width: 16000 })).rejects.toThrow(/megapixel/);
+  });
+
+  it("frees every WASM object it allocates, on success and on failure", async () => {
+    const { rasterStats } = await import("../src/export/raster.js");
+    const before = { ...rasterStats };
+    for (let i = 0; i < 40; i++) await toPng(SIMPLE, { width: 800 });
+    await toJpeg(SIMPLE, { width: 800 });
+    const tall = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="100" viewBox="0 0 10 100"/>';
+    await expect(toPng(tall, { width: 16000 })).rejects.toThrow(RangeError);
+    const allocated = rasterStats.allocated - before.allocated;
+    expect(allocated).toBeGreaterThanOrEqual(81);
+    expect(rasterStats.freed - before.freed).toBe(allocated);
+  });
+
+  it("handles concurrent first use (cold module init)", async () => {
+    vi.resetModules();
+    const p = await import("../src/export/png.js");
+    const j = await import("../src/export/jpeg.js");
+    const [a, b] = await Promise.all([p.toPng(SIMPLE, { width: 200 }), j.toJpeg(SIMPLE, { width: 200 })]);
+    expect(a[0]).toBe(0x89);
+    expect(b[0]).toBe(0xff);
   });
 });
 
@@ -92,6 +118,12 @@ describe("toJpeg", () => {
       expect(img.data[i]).toBeGreaterThan(245);
       expect(img.data[i + 1]).toBeGreaterThan(245);
       expect(img.data[i + 2]).toBeGreaterThan(245);
+    }
+  });
+
+  it("rejects out-of-range or non-integer quality with RangeError", async () => {
+    for (const quality of [0, 101, 50.5]) {
+      await expect(toJpeg(SIMPLE, { quality })).rejects.toThrow(RangeError);
     }
   });
 

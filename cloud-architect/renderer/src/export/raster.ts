@@ -25,7 +25,8 @@ const CJK_FONT_CANDIDATES = [
   "/System/Library/Fonts/Hiragino Sans GB.ttc",
 ];
 
-let ready: Promise<Uint8Array[]> | undefined;
+let wasmReady: Promise<void> | undefined;
+let fontsReady: Promise<Uint8Array[]> | undefined;
 
 function loadFonts(): Uint8Array[] {
   const dir = dirname(require.resolve("@expo-google-fonts/noto-sans"));
@@ -46,35 +47,63 @@ function loadFonts(): Uint8Array[] {
   return fonts;
 }
 
-/** Initialise the resvg WASM once (from node_modules, no network) and load fonts once. */
-function init(): Promise<Uint8Array[]> {
-  const p = (ready ??= (async () => {
-    const wasm = readFileSync(require.resolve("@resvg/resvg-wasm/index_bg.wasm"));
-    await initWasm(wasm);
-    return loadFonts();
-  })());
-  p.catch(() => {
-    if (ready === p) ready = undefined;
-  });
-  return p;
+/** Memoised separately so a retry only repeats the part that failed. */
+async function init(): Promise<Uint8Array[]> {
+  if (!wasmReady) {
+    const p = (async () => {
+      try {
+        await initWasm(readFileSync(require.resolve("@resvg/resvg-wasm/index_bg.wasm")));
+      } catch (e) {
+        // The wasm module is process-global; another copy of this module may have initialised it.
+        if (!(e instanceof Error && /already initialized/i.test(e.message))) throw e;
+      }
+    })();
+    wasmReady = p;
+    p.catch(() => {
+      if (wasmReady === p) wasmReady = undefined;
+    });
+  }
+  await wasmReady;
+  if (!fontsReady) {
+    const p = Promise.resolve().then(loadFonts);
+    fontsReady = p;
+    p.catch(() => {
+      if (fontsReady === p) fontsReady = undefined;
+    });
+  }
+  return fontsReady;
 }
+
+export const MAX_WIDTH = 16384;
+/** Total pixel cap (100 megapixels), checked from the SVG aspect ratio before rendering. */
+export const MAX_PIXELS = 100_000_000;
 
 export function checkWidth(width: number): void {
   if (!Number.isInteger(width) || width <= 0) {
     throw new RangeError(`width must be a positive integer, got ${width}`);
   }
+  if (width > MAX_WIDTH) {
+    throw new RangeError(`width must be at most ${MAX_WIDTH}, got ${width}`);
+  }
 }
+
+/** Counters of WASM objects created and freed; equal when nothing is leaked (used by tests). */
+export const rasterStats = { allocated: 0, freed: 0 };
 
 export interface RasterImage {
   width: number;
   height: number;
-  /** RGBA, straight (non-premultiplied) alpha. */
+  /** RGBA, straight alpha; a copy, safe to keep. Empty unless `want` is "pixels". */
   pixels: Uint8Array;
-  png: () => Uint8Array;
+  /** PNG-encoded bytes; a copy, safe to keep. Empty unless `want` is "png". */
+  png: Uint8Array;
 }
 
-/** Render an SVG string to a bitmap `width` pixels wide (height follows the aspect ratio). */
-export async function rasterise(svg: string, width: number, background?: string): Promise<RasterImage> {
+/**
+ * Render an SVG string to a bitmap `width` pixels wide (height follows the aspect ratio).
+ * Both the PNG bytes and the raw pixels are copied out so the WASM objects can be freed.
+ */
+export async function rasterise(svg: string, width: number, background: string | undefined, want: "png" | "pixels"): Promise<RasterImage> {
   checkWidth(width);
   const fontBuffers = await init();
   let resvg: InstanceType<typeof Resvg>;
@@ -94,6 +123,34 @@ export async function rasterise(svg: string, width: number, background?: string)
   } catch (e) {
     throw new Error(`Invalid SVG, cannot rasterise: ${e instanceof Error ? e.message : String(e)}`);
   }
-  const r = resvg.render();
-  return { width: r.width, height: r.height, pixels: r.pixels, png: () => r.asPng() };
+  rasterStats.allocated++;
+  let rendered: ReturnType<typeof resvg.render> | undefined;
+  try {
+    if (resvg.width > 0) {
+      const height = Math.ceil((width * resvg.height) / resvg.width);
+      if (width * height > MAX_PIXELS) {
+        throw new RangeError(
+          `output of ${width}x${height} px exceeds the ${MAX_PIXELS / 1_000_000} megapixel limit; use a smaller width`,
+        );
+      }
+    }
+    rendered = resvg.render();
+    rasterStats.allocated++;
+    return {
+      width: rendered.width,
+      height: rendered.height,
+      pixels: want === "pixels" ? rendered.pixels.slice() : new Uint8Array(0),
+      png: want === "png" ? rendered.asPng().slice() : new Uint8Array(0),
+    };
+  } catch (e) {
+    if (e instanceof RangeError) throw e;
+    throw new Error(`Failed to rasterise SVG: ${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    if (rendered) {
+      rendered.free();
+      rasterStats.freed++;
+    }
+    resvg.free();
+    rasterStats.freed++;
+  }
 }

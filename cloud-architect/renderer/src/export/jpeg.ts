@@ -7,7 +7,7 @@ export async function toJpeg(svg: string, opts: { width?: number; quality?: numb
   if (!Number.isInteger(quality) || quality < 1 || quality > 100) {
     throw new RangeError(`quality must be an integer from 1 to 100, got ${quality}`);
   }
-  const img = await rasterise(svg, opts.width ?? 2400, "#ffffff");
+  const img = await rasterise(svg, opts.width ?? 2400, "#ffffff", "pixels");
   const encoded = jpeg.encode({ data: Buffer.from(img.pixels), width: img.width, height: img.height }, quality);
   return Buffer.from(encoded.data);
 }

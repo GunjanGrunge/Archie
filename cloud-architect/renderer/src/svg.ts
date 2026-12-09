@@ -1,7 +1,21 @@
 import type { Diagram, DiagramEdge, Provider } from "./schema.js";
-import type { Box, Layout } from "./layout.js";
+import {
+  EDGE_LABEL_FONT,
+  EDGE_LABEL_MAX_W,
+  GROUP_FONT,
+  groupLabelWidth,
+  NODE_FONT,
+  NODE_ICON as ICON_SIZE,
+  NODE_ICON_TOP,
+  NODE_LABEL_OFFSET,
+  NODE_LINE_H,
+  nodeLabelLines,
+  type Box,
+  type Layout,
+} from "./layout.js";
 import type { IconCatalog } from "./icons/catalog.js";
 import { sanitizeIcon } from "./export/sanitize.js";
+import { ellipsize, textWidth, wrapText } from "./text.js";
 
 export interface RenderResult {
   svg: string;
@@ -28,10 +42,6 @@ const PROVIDER_NAME: Record<Provider, string> = {
 };
 
 const TITLE_H = 48;
-const ICON_SIZE = 56;
-const NODE_FONT = 12;
-const NODE_LINE_H = 14;
-const MAX_LINES = 3;
 
 // ---------------------------------------------------------------------------
 // Text helpers
@@ -45,66 +55,6 @@ function esc(s: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
-}
-
-const isWide = (cp: number) =>
-  (cp >= 0x1100 && cp <= 0x115f) ||
-  (cp >= 0x2e80 && cp <= 0xa4cf) ||
-  (cp >= 0xac00 && cp <= 0xd7a3) ||
-  (cp >= 0xf900 && cp <= 0xfaff) ||
-  (cp >= 0xfe30 && cp <= 0xfe6f) ||
-  (cp >= 0xff00 && cp <= 0xff60) ||
-  (cp >= 0xffe0 && cp <= 0xffe6) ||
-  (cp >= 0x20000 && cp <= 0x3fffd);
-
-function charWidth(ch: string, size: number): number {
-  if (isWide(ch.codePointAt(0)!)) return size;
-  if (ch === " ") return size * 0.3;
-  if (/[iljtfI.,:;'|!]/.test(ch)) return size * 0.32;
-  if (/[A-Z0-9mwMW]/.test(ch)) return size * 0.68;
-  return size * 0.56;
-}
-
-function textWidth(s: string, size: number): number {
-  let w = 0;
-  for (const ch of s) w += charWidth(ch, size);
-  return w;
-}
-
-function ellipsize(s: string, size: number, maxW: number): string {
-  if (textWidth(s, size) <= maxW) return s;
-  const chars = [...s];
-  while (chars.length > 0 && textWidth(chars.join("") + "…", size) > maxW) chars.pop();
-  return chars.join("").trimEnd() + "…";
-}
-
-/** Wraps by measured width; at most maxLines lines, the last one ellipsised when text is cut. */
-function wrapText(text: string, size: number, maxW: number, maxLines: number): string[] {
-  const lines: string[] = [];
-  let cur = "";
-  for (const word of text.split(/\s+/).filter(Boolean)) {
-    const candidate = cur ? cur + " " + word : word;
-    if (textWidth(candidate, size) <= maxW) {
-      cur = candidate;
-      continue;
-    }
-    if (cur) lines.push(cur);
-    // A word that is too long on its own is broken by character.
-    let piece = "";
-    for (const ch of word) {
-      if (piece && textWidth(piece + ch, size) > maxW) {
-        lines.push(piece);
-        piece = "";
-      }
-      piece += ch;
-    }
-    cur = piece;
-  }
-  if (cur) lines.push(cur);
-  if (lines.length <= maxLines) return lines;
-  const kept = lines.slice(0, maxLines);
-  kept[maxLines - 1] = ellipsize(lines.slice(maxLines - 1).join(" "), size, maxLines === 0 ? 0 : maxW);
-  return kept;
 }
 
 // ---------------------------------------------------------------------------
@@ -146,20 +96,85 @@ export function embedIcon(raw: string, prefix: string, x: number, y: number, siz
 
 const num = (n: number) => String(Math.round(n * 100) / 100);
 
-function polylineMidpoint(pts: { x: number; y: number }[]): { x: number; y: number } {
-  const len = (i: number) => Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
-  let total = 0;
-  for (let i = 1; i < pts.length; i++) total += len(i);
-  let remain = total / 2;
-  for (let i = 1; i < pts.length; i++) {
-    const seg = len(i);
-    if (remain <= seg && seg > 0) {
-      const t = remain / seg;
-      return { x: pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t, y: pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t };
-    }
-    remain -= seg;
+type P = { x: number; y: number };
+interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+const EDGE_FONT = EDGE_LABEL_FONT;
+const EDGE_LINE_H = 14;
+
+const rectsOverlap = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+function segmentHitsRect(a: P, b: P, r: Rect): boolean {
+  if (a.x === b.x) return a.x > r.x && a.x < r.x + r.w && Math.max(a.y, b.y) > r.y && Math.min(a.y, b.y) < r.y + r.h;
+  if (a.y === b.y) return a.y > r.y && a.y < r.y + r.h && Math.max(a.x, b.x) > r.x && Math.min(a.x, b.x) < r.x + r.w;
+  return rectsOverlap({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) }, r);
+}
+
+/**
+ * Picks where each edge label goes: on one of its own segments, away from nodes, group titles, other labels,
+ * other edges and its arrowhead, preferring long horizontal segments near the middle of the route.
+ */
+export function placeEdgeLabels(
+  edges: { id: string; label: string; pts: P[] }[],
+  obstacles: Rect[],
+  softObstacles: Rect[],
+  borders: Rect[] = [],
+): Map<string, { lines: string[]; box: Rect }> {
+  const placed = new Map<string, { lines: string[]; box: Rect }>();
+  const segs = edges.flatMap((e) => e.pts.slice(1).map((p, i) => ({ id: e.id, a: e.pts[i], b: p })));
+  // Group borders count as lines a label should not sit on.
+  for (const g of borders) {
+    const c = [
+      { x: g.x, y: g.y },
+      { x: g.x + g.w, y: g.y },
+      { x: g.x + g.w, y: g.y + g.h },
+      { x: g.x, y: g.y + g.h },
+    ];
+    c.forEach((p, i) => segs.push({ id: "", a: p, b: c[(i + 1) % 4] }));
   }
-  return pts[pts.length - 1];
+  for (const e of edges) {
+    const lines = wrapText(e.label, EDGE_FONT, EDGE_LABEL_MAX_W, 2);
+    const w = Math.max(...lines.map((l) => textWidth(l, EDGE_FONT))) + 8;
+    const h = lines.length * EDGE_LINE_H + 2;
+    const end = e.pts[e.pts.length - 1];
+    const start = e.pts[0];
+    let total = 0;
+    const lens = e.pts.slice(1).map((p, i) => Math.hypot(p.x - e.pts[i].x, p.y - e.pts[i].y));
+    for (const l of lens) total += l;
+    let best: { score: number; box: Rect } | undefined;
+    let before = 0;
+    lens.forEach((len, i) => {
+      const a = e.pts[i],
+        b = e.pts[i + 1];
+      const horizontal = a.y === b.y;
+      const beside = horizontal ? [0, -(h / 2 + 3), h / 2 + 3] : [0, -(w / 2 + 4), w / 2 + 4];
+      for (const t of [0.5, 0.3, 0.7, 0.15, 0.85])
+      for (const off of beside) {
+        const on = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+        const c = horizontal ? { x: on.x, y: on.y + off } : { x: on.x + off, y: on.y };
+        const box = { x: c.x - w / 2, y: c.y - h / 2, w, h };
+        let score = 0;
+        for (const o of obstacles) if (rectsOverlap(box, o)) score += 1000;
+        for (const o of softObstacles) if (rectsOverlap(box, o)) score += 400;
+        for (const o of placed.values()) if (rectsOverlap(box, { x: o.box.x - 4, y: o.box.y - 2, w: o.box.w + 8, h: o.box.h + 4 })) score += 1000;
+        for (const sg of segs) if (sg.id !== e.id && segmentHitsRect(sg.a, sg.b, box)) score += 60;
+        const clear = (p: P) => Math.max(Math.abs(p.x - c.x) - w / 2, Math.abs(p.y - c.y) - h / 2);
+        if (clear(end) < 14) score += 500; // would sit on the arrowhead
+        if (clear(start) < 6) score += 200;
+        if (horizontal) score += Math.max(0, w + 28 - len) * 3;
+        else score += 25 + Math.max(0, h + 28 - len) * 3;
+        score += Math.abs(before + len * t - total / 2) * 0.05;
+        if (off !== 0) score += 120; // beside the line it is less clear which line it names
+        if (!best || score < best.score - 1e-9) best = { score, box };
+      }
+      before += len;
+    });
+    if (best) placed.set(e.id, { lines, box: best.box });
+  }
+  return placed;
 }
 
 function textLines(
@@ -249,10 +264,21 @@ export function renderSvg(
     parts.push(
       `<g data-group="${esc(g.id)}">` +
         `<rect x="${num(b.x)}" y="${num(b.y)}" width="${num(b.w)}" height="${num(b.h)}" rx="8" fill="${GROUP_FILL}" stroke="${PROVIDER_COLOR[g.provider]}" stroke-width="2"/>` +
-        `<text x="${num(b.x + 10)}" y="${num(b.y + 18)}" font-size="12" font-weight="600" fill="${SLATE}">${esc(ellipsize(g.label, 12, b.w - 20))}</text>` +
+        `<text x="${num(b.x + 10)}" y="${num(b.y + 19)}" font-size="${GROUP_FONT}" font-weight="600" fill="${SLATE}">${esc(ellipsize(g.label, GROUP_FONT, b.w - 20, true))}</text>` +
         `</g>`,
     );
   }
+
+  const nodeAreas = Object.values(layout.nodes).map((b) => ({ x: b.x + 4, y: b.y + 4, w: b.w - 8, h: b.h - 8 }));
+  const titleAreas = d.groups
+    .filter((g) => layout.groups[g.id])
+    .map((g) => ({ x: layout.groups[g.id].x, y: layout.groups[g.id].y, w: groupLabelWidth(g.label) + 20, h: 26 }));
+  const labels = placeEdgeLabels(
+    d.edges.filter((e) => e.label && (layout.edges[e.id]?.length ?? 0) >= 2).map((e) => ({ id: e.id, label: e.label!, pts: layout.edges[e.id] })),
+    nodeAreas,
+    titleAreas,
+    Object.values(layout.groups),
+  );
 
   const edgeSvg = (e: DiagramEdge): string => {
     const pts = layout.edges[e.id];
@@ -262,16 +288,15 @@ export function renderSvg(
       `<g data-edge="${esc(e.id)}"><path d="${dpath}" fill="none" stroke="${SLATE_LIGHT}" stroke-width="1.5"` +
       (e.style === "dashed" ? ` stroke-dasharray="6 4"` : "") +
       ` marker-end="url(#ca-arrow)"/>`;
-    if (e.label) {
-      const m = polylineMidpoint(pts);
-      const lines = wrapText(e.label, 11, 140, 2);
-      const y0 = m.y + 4 - ((lines.length - 1) * 13) / 2;
+    const lab = labels.get(e.id);
+    if (lab) {
+      const y0 = lab.box.y + 1 + EDGE_LINE_H / 2 + 4;
       s += textLines(
-        lines,
-        m.x,
+        lab.lines,
+        lab.box.x + lab.box.w / 2,
         y0,
-        11,
-        13,
+        EDGE_FONT,
+        EDGE_LINE_H,
         SLATE,
         ` stroke="#ffffff" stroke-width="4" stroke-linejoin="round" paint-order="stroke"`,
       );
@@ -285,7 +310,7 @@ export function renderSvg(
     if (!b) continue;
     const entry = catalog.resolve(n.icon);
     const ix = b.x + (b.w - ICON_SIZE) / 2;
-    const iy = b.y + 8;
+    const iy = b.y + NODE_ICON_TOP;
     let icon = "";
     if (entry && catalog.has(entry.id)) icon = embedIcon(catalog.svg(entry.id), `i${iconIndex++}-`, ix, iy, ICON_SIZE);
     if (!icon) {
@@ -294,11 +319,11 @@ export function renderSvg(
         `<rect x="${num(ix)}" y="${num(iy)}" width="${ICON_SIZE}" height="${ICON_SIZE}" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>` +
         `<rect x="${num(ix + 16)}" y="${num(iy + 16)}" width="24" height="24" rx="4" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 3"/>`;
     }
-    const lines = wrapText(n.label, NODE_FONT, b.w - 8, MAX_LINES);
+    const lines = nodeLabelLines(n.label);
     let s =
       `<g data-node="${esc(n.id)}">` +
       icon +
-      textLines(lines, b.x + b.w / 2, iy + ICON_SIZE + 16, NODE_FONT, NODE_LINE_H, SLATE);
+      textLines(lines, b.x + b.w / 2, iy + ICON_SIZE + NODE_LABEL_OFFSET, NODE_FONT, NODE_LINE_H, SLATE);
     if (opts.showNumbers && layout.numbering[n.id] !== undefined) {
       const bx = b.x + 10;
       const by = b.y + 10;
@@ -325,7 +350,7 @@ export function renderSvg(
 
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" width="${num(width)}" height="${num(height)}" viewBox="0 0 ${num(width)} ${num(height)}" font-family="${FONT}">` +
-    `<defs><marker id="ca-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">` +
+    `<defs><marker id="ca-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">` +
     `<path d="M0 0L10 5L0 10z" fill="${SLATE_LIGHT}"/></marker></defs>` +
     `<rect width="${num(width)}" height="${num(height)}" fill="#ffffff"/>` +
     parts.join("") +

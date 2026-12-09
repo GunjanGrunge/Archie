@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
 import { renderSvg } from "../src/svg.js";
@@ -193,6 +193,44 @@ describe("renderSvg", () => {
   });
 });
 
+describe("renderSvg root attributes", () => {
+  const one = async (svg: string) => {
+    const d = diagram({ nodes: [{ id: "n1", label: "X", icon: "azure.a" }], groups: [], edges: [] });
+    return render(d, fakeCatalog({ "azure.a": svg }));
+  };
+
+  it("preserves root presentation attributes and namespaces class", async () => {
+    const { svg } = await one(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" fill="none" stroke="#123" class="r"><path d="M0 0L5 5"/></svg>',
+    );
+    expect(XMLValidator.validate(svg)).toBe(true);
+    const nested = svg.match(/<svg x=[^>]*>/)![0];
+    expect(nested).toContain('fill="none"');
+    expect(nested).toContain('stroke="#123"');
+    expect(nested).toMatch(/class="i0-r"/);
+    const ids = allIds(svg);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("rewrites url(#id) in a root style attribute", async () => {
+    const { svg } = await one(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" style="fill:url(#g)"><defs><linearGradient id="g"><stop offset="0" stop-color="#000"/></linearGradient></defs><path d="M0 0H9V9z"/></svg>',
+    );
+    expect(XMLValidator.validate(svg)).toBe(true);
+    expect(svg).toContain('style="fill:url(#i0-g)"');
+    expect(allIds(svg)).toContain("i0-g");
+  });
+
+  it("falls back to width/height when the icon root has no viewBox", async () => {
+    const { svg, missingIcons } = await one(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="20"><path d="M1 1h5"/></svg>',
+    );
+    expect(missingIcons).toEqual([]);
+    expect(svg).toMatch(/<svg x="[^"]*" y="[^"]*" width="56" height="56" viewBox="0 0 24 20"/);
+    expect(svg).toContain('d="M1 1h5"');
+  });
+});
+
 const PACKS = fileURLToPath(
   new URL("../../../.superpowers/sdd/2026-12-09-solution-architecture-plugin/icon-cache", import.meta.url),
 );
@@ -214,7 +252,5 @@ describe.skipIf(!existsSync(PACKS))("renderSvg with real icon packs", () => {
     const idSet = new Set(ids);
     for (const m of svg.matchAll(/url\(\s*['"]?#([^)'"\s]+)/g)) expect(idSet.has(m[1])).toBe(true);
     for (const m of svg.matchAll(/href="#([^"]+)"/g)) expect(idSet.has(m[1])).toBe(true);
-    if (process.env.SVG_DUMP) (await import("node:fs")).writeFileSync(process.env.SVG_DUMP, svg);
-    void readFileSync;
   });
 });

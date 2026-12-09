@@ -168,9 +168,27 @@ function embedIcon(raw: string, prefix: string, x: number, y: number, size: numb
     return o + out + c;
   });
 
+  // Carry presentation attributes (fill, stroke, style, class, ...) of the icon root onto the nested svg.
+  const SKIP = new Set(["x", "y", "width", "height", "viewBox", "preserveAspectRatio", "version", "id", "xmlns", "overflow"]);
+  let carried = "";
+  for (const m of rootTag.matchAll(/\s([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+    const name = m[1];
+    if (SKIP.has(name) || name.startsWith("xmlns:")) continue;
+    let v: string = m[2] ?? m[3];
+    if (name === "class") {
+      v = v
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((c) => prefix + c)
+        .join(" ");
+    }
+    v = v.replace(/url\(\s*(['"]?)#([^)'"\s]+)\1\s*\)/g, (u, q, id) => (ids.has(id) ? `url(${q}#${prefix}${id}${q})` : u));
+    carried += ` ${name}="${v.replace(/"/g, "&quot;")}"`;
+  }
+
   return (
     `<svg x="${num(x)}" y="${num(y)}" width="${size}" height="${size}" viewBox="${esc(viewBox)}"` +
-    ` preserveAspectRatio="xMidYMid meet" overflow="hidden"${xmlns}>${inner}</svg>`
+    ` preserveAspectRatio="xMidYMid meet" overflow="hidden"${carried}${xmlns}>${inner}</svg>`
   );
 }
 

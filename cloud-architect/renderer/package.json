@@ -6,7 +6,7 @@
   "engines": { "node": ">=20" },
   "bin": { "cloud-architect": "dist/cli.js" },
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node scripts/copy-assets.mjs",
     "test": "vitest run"
   },
   "dependencies": {

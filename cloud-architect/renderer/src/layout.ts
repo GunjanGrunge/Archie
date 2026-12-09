@@ -96,6 +96,7 @@ export function packRows(
   sizes: { w: number; h: number }[],
   ratio = TARGET_RATIO,
   spacing = SPACING,
+  spacingX = spacing,
 ): { w: number; h: number; pos: { x: number; y: number }[] } {
   const place = (limit: number) => {
     const pos: { x: number; y: number }[] = [];
@@ -110,16 +111,16 @@ export function packRows(
         rowH = 0;
       }
       pos.push({ x, y });
-      x += s.w + spacing;
+      x += s.w + spacingX;
       rowH = Math.max(rowH, s.h);
-      w = Math.max(w, x - spacing);
+      w = Math.max(w, x - spacingX);
     }
     return { w, h: y + rowH, pos };
   };
   const limits = new Set<number>([Math.max(0, ...sizes.map((s) => s.w))]);
   for (let i = 0; i < sizes.length; i++) {
-    let sum = -spacing;
-    for (let j = i; j < sizes.length; j++) limits.add((sum += sizes[j].w + spacing));
+    let sum = -spacingX;
+    for (let j = i; j < sizes.length; j++) limits.add((sum += sizes[j].w + spacingX));
   }
   let best: ReturnType<typeof place> | undefined;
   let bestScore = Infinity;
@@ -179,6 +180,9 @@ export async function layoutDiagram(d: Diagram): Promise<Layout> {
   // Widest label of an edge drawn directly between two children of a container: the gap between layers
   // must hold it with room for the arrowhead.
   const labelGap = new Map<string, number>();
+  // Widest label of an edge between nodes that sit directly in two sibling groups (firewall in one subnet,
+  // gateway in the next): the gap between those groups must hold the label clear of both borders.
+  const rowGap = new Map<string, number>();
   for (const e of d.edges) {
     if (!nodeIds.has(e.from) || !nodeIds.has(e.to) || e.from === e.to) continue;
     const a = chain(e.from);
@@ -188,6 +192,10 @@ export async function layoutDiagram(d: Diagram): Promise<Layout> {
     if (e.label && a[i] === e.from && b[i] === e.to) {
       const w = Math.min(textWidth(e.label, EDGE_LABEL_FONT), EDGE_LABEL_MAX_W) + 2 * EDGE_LABEL_CLEAR;
       labelGap.set(a[i - 1], Math.max(labelGap.get(a[i - 1]) ?? 0, w));
+    }
+    if (e.label && a[i] !== e.from && b[i] !== e.to && a[i + 1] === e.from && b[i + 1] === e.to) {
+      const w = Math.min(textWidth(e.label, EDGE_LABEL_FONT), EDGE_LABEL_MAX_W) + 16;
+      rowGap.set(a[i - 1], Math.max(rowGap.get(a[i - 1]) ?? 0, w));
     }
     const key = `${a[i]}\u0000${b[i]}`;
     if (placementKeys.has(key)) continue;
@@ -222,7 +230,7 @@ export async function layoutDiagram(d: Diagram): Promise<Layout> {
     if (kids.length === 0) {
       // empty group: only its minimum size
     } else if (isPacked(id)) {
-      const r = packRows(kids.map(sizeOf), ratioOf.get(id) ?? TARGET_RATIO);
+      const r = packRows(kids.map(sizeOf), ratioOf.get(id) ?? TARGET_RATIO, SPACING, Math.max(SPACING, Math.ceil(rowGap.get(id) ?? 0)));
       kids.forEach((k, i) => pos.set(k, r.pos[i]));
       w = r.w;
       h = r.h;
@@ -248,10 +256,13 @@ export async function layoutDiagram(d: Diagram): Promise<Layout> {
       if (!elkMemo.has(key)) elkMemo.set(key, elk.layout(graph) as Promise<ElkNode>);
       const out = await elkMemo.get(key)!;
       for (const c of out.children ?? []) {
+        // Whole pixels: every box, port and grid line is then exact, so edge ends sit on node borders.
         const s = sizeOf(c.id);
-        pos.set(c.id, { x: c.x ?? 0, y: c.y ?? 0 });
-        w = Math.max(w, (c.x ?? 0) + s.w);
-        h = Math.max(h, (c.y ?? 0) + s.h);
+        const x = Math.round(c.x ?? 0),
+          y = Math.round(c.y ?? 0);
+        pos.set(c.id, { x, y });
+        w = Math.max(w, x + s.w);
+        h = Math.max(h, y + s.h);
       }
     }
     for (const p of pos.values()) {

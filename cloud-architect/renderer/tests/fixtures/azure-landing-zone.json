@@ -23,7 +23,7 @@
     { "id": "internet", "label": "Internet", "icon": "generic.internet", "note": "The public internet, the only path customers use to reach Contoso." },
     { "id": "corp-users", "label": "Employees", "icon": "generic.user", "note": "Contoso staff working in offices connected to the corporate network." },
     { "id": "onprem-dc", "label": "Contoso datacenter", "icon": "onprem.datacenter", "note": "The existing datacenter that keeps running core systems during the move to Azure." },
-    { "id": "entra-connect", "label": "Entra Connect Sync", "icon": "azure.entra-connect", "note": "Synchronises on-premises user accounts to Microsoft Entra ID so staff keep one identity." },
+    { "id": "entra-connect", "label": "Entra Connect Sync", "icon": "azure.entra-connect-sync", "note": "Synchronises on-premises user accounts to Microsoft Entra ID so staff keep one identity." },
 
     { "id": "entra-id", "label": "Microsoft Entra ID", "icon": "azure.entra-id-protection", "note": "The single identity service for all staff, administrators and applications." },
     { "id": "azure-policy", "label": "Azure Policy", "icon": "azure.policy", "note": "Guardrails assigned at the root so every subscription meets the same security and tagging rules." },
@@ -66,8 +66,8 @@
     { "id": "online-storage", "label": "Storage account", "icon": "azure.storage-account", "note": "Holds documents and images that customers upload." },
     { "id": "online-kv", "label": "Portal Key Vault", "icon": "azure.key-vault", "note": "Stores the portal's connection secrets and TLS certificate." },
 
-    { "id": "sandbox-sub", "label": "Sandbox subscriptions", "icon": "azure.subscription", "note": "Isolated subscriptions where teams can try services without touching production." },
-    { "id": "decom-sub", "label": "Retired subscriptions", "icon": "azure.subscription", "note": "Subscriptions waiting to be cancelled, locked down by policy." }
+    { "id": "sandbox-sub", "label": "Sandbox resource groups", "icon": "azure.resource-group", "note": "Resource groups in the isolated sandbox subscriptions of the Sandbox management group, where teams try services without touching production." },
+    { "id": "decom-sub", "label": "Deny-all policy", "icon": "azure.policy", "note": "Assigned to the Decommissioned management group: subscriptions moved there can no longer create or change resources until they are cancelled." }
   ],
   "groups": [
     { "id": "onprem", "label": "Contoso on-premises", "provider": "onprem", "kind": "datacenter", "children": ["corp-users", "onprem-dc", "entra-connect"], "note": "The existing head office and datacenter." },

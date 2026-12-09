@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { layoutDiagram, type Box } from "../src/layout.js";
 import type { Diagram } from "../src/schema.js";
+import { randomFlat, randomNested, worstEndpoint } from "./helpers/random-diagrams.js";
 
 const nested = JSON.parse(
   readFileSync(fileURLToPath(new URL("./fixtures/nested.json", import.meta.url)), "utf8"),
@@ -165,4 +166,66 @@ describe("layoutDiagram", () => {
     }
     expect(Object.keys(l.nodes)).toHaveLength(120);
   }, 20000);
+});
+
+describe("edge endpoints", () => {
+  // Fixtures with whole-pixel coordinates hid endpoints coming loose: fractional ELK positions plus nudging
+  // moved first/last points up to 14 px off their node. Every check is "within 2 px of the node's border".
+  const expectAnchored = (d: Diagram, l: Awaited<ReturnType<typeof layoutDiagram>>, what: string) => {
+    const w = worstEndpoint(d, l);
+    expect(w.dist, `${what}: ${w.edge}`).toBeLessThanOrEqual(2);
+  };
+  const wholePixels = (l: Awaited<ReturnType<typeof layoutDiagram>>) => {
+    for (const b of [...Object.values(l.nodes), ...Object.values(l.groups)])
+      for (const v of [b.x, b.y, b.w, b.h]) expect(Number.isInteger(v)).toBe(true);
+  };
+
+  it("lie on the node border in nested.json", async () => {
+    const l = await layoutDiagram(nested);
+    expectAnchored(nested, l, "nested");
+    wholePixels(l);
+  });
+
+  it("lie on the node border when siblings have mixed heights (fractional layout positions)", async () => {
+    const d: Diagram = {
+      ...nested,
+      nodes: [
+        { id: "a", label: "Short", icon: "x" },
+        { id: "b", label: "A much longer label that wraps over three lines", icon: "x" },
+        { id: "c", label: "C", icon: "x" },
+        { id: "d", label: "Another long label that also wraps around", icon: "x" },
+        { id: "e", label: "E", icon: "x" },
+      ],
+      groups: [
+        { id: "g1", label: "One", provider: "azure", kind: "x", children: ["a"] },
+        { id: "g2", label: "Two", provider: "azure", kind: "x", children: ["b", "c", "d"] },
+      ],
+      edges: [
+        { id: "e1", from: "a", to: "b", label: "x" },
+        { id: "e2", from: "a", to: "c" },
+        { id: "e3", from: "a", to: "d" },
+        { id: "e4", from: "e", to: "a" },
+        { id: "e5", from: "e", to: "d", label: "long label here" },
+        { id: "e6", from: "c", to: "e" },
+      ],
+    };
+    const l = await layoutDiagram(d);
+    expectAnchored(d, l, "mixed");
+    wholePixels(l);
+  });
+
+  it("lie on the node border in 30 seeded random nested diagrams", async () => {
+    for (let seed = 1; seed <= 30; seed++) {
+      const d = randomNested(seed);
+      const l = await layoutDiagram(d);
+      expectAnchored(d, l, `seed ${seed}`);
+    }
+  }, 60000);
+
+  it("lie on the node border in 120- and 200-node diagrams", async () => {
+    for (const d of [randomFlat(6, 20, 100, 3), randomFlat(10, 20, 120, 7)]) {
+      const l = await layoutDiagram(d);
+      expectAnchored(d, l, `${d.nodes.length} nodes`);
+    }
+  }, 60000);
 });

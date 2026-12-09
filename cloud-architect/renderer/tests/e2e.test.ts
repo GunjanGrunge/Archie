@@ -88,6 +88,28 @@ describe("render", () => {
     expect(statSync(join(out, "small-one.png")).size).toBeGreaterThan(0);
   }, 30000);
 
+  it("accepts jpg for jpeg and writes each format once", async () => {
+    const d = { ...fixture, title: "Jpg alias", nodes: fixture.nodes.slice(0, 2), groups: [], edges: [] };
+    const out = freshDir("jpg alias");
+    capture();
+    expect(await main(["render", writeDiagram("j.json", d), "--formats", "jpg,png,jpeg", "--out", out, "--cache-dir", cache])).toBe(0);
+    expect(readdirSync(out).sort()).toEqual(["jpg-alias.jpeg", "jpg-alias.png"]);
+  }, 30000);
+
+  it("refuses an --out that is a file before rendering anything", async () => {
+    const dir = freshDir("out is file");
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, "taken.txt");
+    writeFileSync(file, "keep me");
+    const c = capture();
+    const t0 = Date.now();
+    expect(await main(["render", FIXTURE, "--out", file, "--cache-dir", cache])).toBe(2);
+    expect(Date.now() - t0).toBeLessThan(500); // failed before layout and export
+    expect(c.err.trim().split("\n")).toHaveLength(1);
+    expect(c.err).toContain("is a file");
+    expect(readFileSync(file, "utf8")).toBe("keep me");
+  });
+
   it("writes only the requested formats", async () => {
     const d = { ...fixture, title: "Only PNG", nodes: fixture.nodes.slice(0, 2), groups: [], edges: [] };
     const out = freshDir("png only");
@@ -239,11 +261,33 @@ describe("runCli", () => {
       }),
     ).toBe(1);
     expect(c.err).toMatch(/\n\s+at /);
+    expect(c.err).toMatch(/^Error: boom happened\n/); // the stack already names the error: printed once
+    expect(c.err).not.toContain("Error: Error:");
     vi.unstubAllEnvs();
   });
 
   it("passes the exit code of main through", async () => {
     capture();
     expect(await runCli(["--help"])).toBe(0);
+  });
+});
+
+const REAL_CACHE = fileURLToPath(
+  new URL("../../../.superpowers/sdd/2026-12-09-solution-architecture-plugin/icon-cache", import.meta.url),
+);
+
+describe.skipIf(!existsSync(REAL_CACHE))("landing zone fixture against the real icon packs", () => {
+  it("validates with no unknown icons", async () => {
+    const c = capture();
+    expect(await main(["validate", FIXTURE, "--cache-dir", REAL_CACHE])).toBe(0);
+    expect(c.out + c.err).not.toMatch(/unknown-icon|warning/);
+  });
+
+  it("uses the key icon only for Key Vaults and the dedicated Entra Connect Sync icon", () => {
+    const keyIcons = ["azure.key-vault", "azure.subscription", "azure.user-subscription"];
+    for (const n of fixture.nodes as { id: string; label: string; icon: string }[]) {
+      if (keyIcons.includes(n.icon)) expect(n.icon === "azure.key-vault" && /Key Vault/.test(n.label), n.id).toBe(true);
+    }
+    expect(fixture.nodes.find((n: { id: string }) => n.id === "entra-connect").icon).toBe("azure.entra-connect-sync");
   });
 });

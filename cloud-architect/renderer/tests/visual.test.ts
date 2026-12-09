@@ -9,6 +9,7 @@ import { groupLabelWidth, layoutDiagram, type Box, type Layout } from "../src/la
 import { textWidth } from "../src/text.js";
 import type { IconCatalog } from "../src/icons/catalog.js";
 import { DiagramSchema, type Diagram } from "../src/schema.js";
+import { closeParallels, randomNested, worstEndpoint } from "./helpers/random-diagrams.js";
 
 const emptyCatalog: IconCatalog = { resolve: () => undefined, has: () => false, svg: () => "", list: () => [] };
 
@@ -52,6 +53,20 @@ const overlap = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < 
 function segmentBox(a: P, b: P): Box {
   return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x) || 0.01, h: Math.abs(a.y - b.y) || 0.01 };
 }
+/** Edge label boxes read back from the SVG (text width from the font tables). */
+function labelBoxes(svg: string): { id: string; box: Box }[] {
+  const boxes: { id: string; box: Box }[] = [];
+  for (const m of svg.matchAll(/<g data-edge="([^"]+)">[\s\S]*?<\/g>/g)) {
+    const spans = [...m[0].matchAll(/<tspan x="([^"]*)" y="([^"]*)">([^<]*)<\/tspan>/g)];
+    if (!spans.length) continue;
+    const w = Math.max(...spans.map((s) => textWidth(s[3], 12)));
+    const cx = Number(spans[0][1]);
+    const top = Number(spans[0][2]) - 11;
+    boxes.push({ id: m[1], box: { x: cx - w / 2, y: top, w, h: spans.length * 14 } });
+  }
+  return boxes;
+}
+
 const segments = (l: Layout) =>
   Object.entries(l.edges).flatMap(([id, pts]) => pts.slice(1).map((b, i) => ({ id, a: pts[i], b, k: i, last: i === pts.length - 2 })));
 
@@ -187,34 +202,35 @@ describe("Azure landing zone layout", () => {
     }
   });
 
-  it("keeps edges that share a corridor visibly apart", () => {
-    const segs = segments(l).filter((s) => Math.hypot(s.a.x - s.b.x, s.a.y - s.b.y) > 20);
-    for (let i = 0; i < segs.length; i++)
-      for (let j = i + 1; j < segs.length; j++) {
-        const A = segs[i],
-          B = segs[j];
-        if (A.id === B.id) continue;
-        const hA = A.a.y === A.b.y,
-          hB = B.a.y === B.b.y;
-        if (hA !== hB) continue;
-        const [cA, cB] = hA ? [A.a.y, B.a.y] : [A.a.x, B.a.x];
-        const [loA, hiA] = hA ? [Math.min(A.a.x, A.b.x), Math.max(A.a.x, A.b.x)] : [Math.min(A.a.y, A.b.y), Math.max(A.a.y, A.b.y)];
-        const [loB, hiB] = hA ? [Math.min(B.a.x, B.b.x), Math.max(B.a.x, B.b.x)] : [Math.min(B.a.y, B.b.y), Math.max(B.a.y, B.b.y)];
-        const shared = Math.min(hiA, hiB) - Math.max(loA, loB);
-        if (shared > 20) expect(Math.abs(cA - cB), `${A.id} and ${B.id} drawn on top of each other`).toBeGreaterThanOrEqual(3);
-      }
+  it("keeps parallel lines of different edges at least 10 px apart", () => {
+    // Before: "Default route" and "Secrets" ran 6 px apart for 314 px and read as one line.
+    expect(closeParallels(l, 10)).toEqual([]);
+  });
+
+  it("starts and ends every edge on its node's border", () => {
+    expect(worstEndpoint(landingZone, l).dist).toBeLessThanOrEqual(2);
+  });
+
+  it("keeps edge labels off other edges and off group borders", () => {
+    const segs = segments(l);
+    const borders = Object.values(l.groups).flatMap((g) => [
+      { a: { x: g.x, y: g.y }, b: { x: g.x + g.w, y: g.y } },
+      { a: { x: g.x, y: g.y + g.h }, b: { x: g.x + g.w, y: g.y + g.h } },
+      { a: { x: g.x, y: g.y }, b: { x: g.x, y: g.y + g.h } },
+      { a: { x: g.x + g.w, y: g.y }, b: { x: g.x + g.w, y: g.y + g.h } },
+    ]);
+    let crossed = 0,
+      onBorder = 0;
+    for (const { id, box } of labelBoxes(svg)) {
+      if (segs.some((sg) => sg.id !== id && overlap(segmentBox(sg.a, sg.b), box))) crossed++;
+      if (borders.some((sg) => overlap(segmentBox(sg.a, sg.b), box))) onBorder++;
+    }
+    expect(crossed).toBeLessThanOrEqual(1);
+    expect(onBorder).toBe(0);
   });
 
   it("places edge labels clear of nodes, of each other and of the arrowheads", () => {
-    const boxes: { id: string; box: Box }[] = [];
-    for (const m of svg.matchAll(/<g data-edge="([^"]+)">[\s\S]*?<\/g>/g)) {
-      const spans = [...m[0].matchAll(/<tspan x="([^"]*)" y="([^"]*)">([^<]*)<\/tspan>/g)];
-      if (!spans.length) continue;
-      const w = Math.max(...spans.map((s) => textWidth(s[3], 12)));
-      const cx = Number(spans[0][1]);
-      const top = Number(spans[0][2]) - 11;
-      boxes.push({ id: m[1], box: { x: cx - w / 2, y: top, w, h: spans.length * 14 } });
-    }
+    const boxes = labelBoxes(svg);
     expect(boxes.length).toBe(landingZone.edges.filter((e) => e.label).length);
     for (const { id, box } of boxes) {
       for (const [nid, b] of Object.entries(l.nodes)) expect(overlap(box, inset(b, 6)), `label of ${id} on node ${nid}`).toBe(false);
@@ -225,4 +241,21 @@ describe("Azure landing zone layout", () => {
       expect(clear, `label of ${id} on its arrowhead`).toBeGreaterThanOrEqual(10);
     }
   });
+});
+
+describe("seeded random nested diagrams (30)", () => {
+  it("keep edge ends on node borders and parallel lines of different edges 10 px apart (at most 1 pair each)", async () => {
+    const counts: number[] = [];
+    for (let seed = 1; seed <= 30; seed++) {
+      const d = randomNested(seed);
+      const l = await layoutDiagram(d);
+      const w = worstEndpoint(d, l);
+      expect(w.dist, `seed ${seed} ${w.edge}`).toBeLessThanOrEqual(2);
+      const close = closeParallels(l, 10);
+      counts.push(close.length);
+      expect(close.length, `seed ${seed}: ${close.join(", ")}`).toBeLessThanOrEqual(1);
+    }
+    // Recorded in the Task 9 report: total over the 30 diagrams.
+    expect(counts.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(3);
+  }, 60000);
 });

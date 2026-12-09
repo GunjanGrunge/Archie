@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildCatalog, defaultAliasesPath, type IconCatalog } from "./icons/catalog.js";
@@ -92,12 +92,13 @@ function parseFormats(raw: string | undefined): Format[] {
   const asked = raw
     .split(",")
     .map((s) => s.trim().toLowerCase())
+    .map((s) => (s === "jpg" ? "jpeg" : s)) // common alias
     .filter(Boolean);
   const unknown = asked.filter((f) => !(FORMATS as readonly string[]).includes(f));
   if (unknown.length || asked.length === 0) {
     throw new UsageError(
       `unknown format${unknown.length === 1 ? "" : "s"} ${unknown.map((f) => `"${f}"`).join(", ") || "(none given)"}; ` +
-        `valid formats are ${FORMATS.join(", ")} (comma-separated, e.g. --formats png,pptx)`,
+        `valid formats are ${FORMATS.join(", ")} (jpg is accepted for jpeg; comma-separated, e.g. --formats png,pptx)`,
     );
   }
   return FORMATS.filter((f) => asked.includes(f));
@@ -162,6 +163,11 @@ async function render(args: string[]): Promise<number> {
   const outOption = options.get("out");
   if (outOption === undefined) throw new UsageError("--out <dir> is required");
   const formats = parseFormats(options.get("formats"));
+  const outDir = resolve(outOption);
+  if (existsSync(outDir) && !statSync(outDir).isDirectory()) {
+    console.error(`--out "${outDir}" is a file, not a folder: choose a folder for the output files.`);
+    return EXIT_USAGE;
+  }
 
   const input = readJson(positional[0]);
   if ("error" in input) {
@@ -205,7 +211,6 @@ async function render(args: string[]): Promise<number> {
     else files.push([f, await toPptx(d, await toPng(numbered!.svg), layout.numbering)]);
   }
 
-  const outDir = resolve(outOption);
   mkdirSync(outDir, { recursive: true });
   const stem = slugify(d.title);
   console.log("Wrote:");
@@ -278,8 +283,9 @@ export async function runCli(argv: string[], mainFn: (argv: string[]) => Promise
     return await mainFn(argv);
   } catch (err) {
     const debug = Boolean(process.env.CLOUD_ARCHITECT_DEBUG);
-    const message = err instanceof Error ? (debug && err.stack ? err.stack : err.message) : String(err);
-    console.error(`Error: ${message}`);
+    // A stack already starts with "Error: <message>".
+    if (debug && err instanceof Error && err.stack) console.error(err.stack);
+    else console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
     return 1;
   }
 }

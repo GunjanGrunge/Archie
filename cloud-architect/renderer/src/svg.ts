@@ -151,7 +151,7 @@ export function placeEdgeLabels(
         b = e.pts[i + 1];
       const horizontal = a.y === b.y;
       const beside = horizontal ? [0, -(h / 2 + 3), h / 2 + 3] : [0, -(w / 2 + 4), w / 2 + 4];
-      for (const t of [0.5, 0.3, 0.7, 0.15, 0.85])
+      for (const t of [0.5, 0.4, 0.6, 0.3, 0.7, 0.35, 0.65, 0.25, 0.75, 0.2, 0.8, 0.15, 0.85])
       for (const off of beside) {
         const on = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
         const c = horizontal ? { x: on.x, y: on.y + off } : { x: on.x + off, y: on.y };
@@ -160,7 +160,8 @@ export function placeEdgeLabels(
         for (const o of obstacles) if (rectsOverlap(box, o)) score += 1000;
         for (const o of softObstacles) if (rectsOverlap(box, o)) score += 400;
         for (const o of placed.values()) if (rectsOverlap(box, { x: o.box.x - 4, y: o.box.y - 2, w: o.box.w + 8, h: o.box.h + 4 })) score += 1000;
-        for (const sg of segs) if (sg.id !== e.id && segmentHitsRect(sg.a, sg.b, box)) score += 60;
+        // a label crossed by another line, or sitting on a group border, reads as belonging to that line
+        for (const sg of segs) if (sg.id !== e.id && segmentHitsRect(sg.a, sg.b, box)) score += sg.id === "" ? 400 : 250;
         const clear = (p: P) => Math.max(Math.abs(p.x - c.x) - w / 2, Math.abs(p.y - c.y) - h / 2);
         if (clear(end) < 14) score += 500; // would sit on the arrowhead
         if (clear(start) < 6) score += 200;

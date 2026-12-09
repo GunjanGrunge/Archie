@@ -116,13 +116,21 @@ const qv = (m: RegExpMatchArray | null, i = 1) => (m ? (m[i] ?? m[i + 1]) : unde
  * Returns a nested <svg> for the icon with every id and class prefixed by `prefix` (and all references to
  * them rewritten), so that several vendor icons can share one document. Artwork is otherwise untouched.
  */
-function embedIcon(raw: string, prefix: string, x: number, y: number, size: number): string {
+export function embedIcon(raw: string, prefix: string, x: number, y: number, size: number): string {
   const open = raw.match(/<svg\b[^>]*>/i);
   const closeIdx = raw.toLowerCase().lastIndexOf("</svg>");
   if (!open || closeIdx < 0) return "";
   const rootTag = open[0];
   let inner = raw.slice((open.index ?? 0) + rootTag.length, closeIdx);
   inner = inner.replace(/<\?[\s\S]*?\?>/g, "").replace(/<!DOCTYPE[\s\S]*?>/gi, "");
+  // Vendor markup must not carry the renderer's own hooks (data-node & co) nor unquoted / odd-case id and class
+  // attributes that would slip past the namespacing below.
+  inner = inner
+    .replace(/(?<=[\s/"'])data-(?:node|group|edge|note|badge|legend)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?/gi, "")
+    .replace(/(\s)(class|id)(\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s"'>=`][^\s>]*))/gi, (_m, ws, name, eq, a, b, c) => {
+      const v = a ?? b ?? c ?? "";
+      return `${ws}${name.toLowerCase()}${eq}"${v.replace(/"/g, "&quot;")}"`;
+    });
 
   const attr = (name: string) => qv(rootTag.match(new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`)));
   // Namespace prefixes declared on the icon root (xlink, sketch, ...) must stay declared on the nested svg.
@@ -173,7 +181,7 @@ function embedIcon(raw: string, prefix: string, x: number, y: number, size: numb
   let carried = "";
   for (const m of rootTag.matchAll(/\s([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
     const name = m[1];
-    if (SKIP.has(name) || name.startsWith("xmlns:")) continue;
+    if (SKIP.has(name) || name.startsWith("xmlns:") || /^data-(?:node|group|edge|note|badge|legend)$/i.test(name)) continue;
     let v: string = m[2] ?? m[3];
     if (name === "class") {
       v = v

@@ -52,8 +52,8 @@ ol.notes li.ca-active{background:none;border-color:transparent}
 
 const SCRIPT = `
 (function(){
-var nodes=[].slice.call(document.querySelectorAll('[data-node]'));
-var notes=[].slice.call(document.querySelectorAll('[data-note]'));
+var nodes=[].slice.call(document.querySelectorAll('.diagram [data-node]')).filter(function(n){var p=n.parentNode;return !(p&&p.closest&&p.closest('[data-node]'))});
+var notes=[].slice.call(document.querySelectorAll('aside.panel li[data-note]'));
 function clear(){nodes.concat(notes).forEach(function(e){e.classList.remove('ca-active')})}
 function mark(id,on){
   nodes.concat(notes).forEach(function(e){

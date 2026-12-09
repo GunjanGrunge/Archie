@@ -160,12 +160,30 @@ function cssStatements(css: string): string[] | null {
   return out;
 }
 
-function cleanCss(raw: string): string | null {
+const SIMPLE_SEL = /^[.#][A-Za-z0-9_-]+(?:[.#][A-Za-z0-9_-]+|:[A-Za-z-]+)*$/;
+
+/** True when every selector in the list consists only of class/id compounds (so it cannot reach the host page). */
+function scopedSelectorList(sel: string): boolean {
+  return sel.split(",").every((one) => {
+    const t = one.trim();
+    return t !== "" && t.split(/\s*[>+~]\s*|\s+/).every((c) => SIMPLE_SEL.test(c));
+  });
+}
+
+/** Keep only rules `<class/id selectors>{...}` (sheet) or plain declarations (decls); everything else is dropped. */
+function cleanCss(raw: string, mode: "sheet" | "decls"): string | null {
   const stmts = cssStatements(decodeEntities(raw));
   if (!stmts) return null;
   const kept = stmts
     .map((s) => s.trim())
-    .filter((s) => s && !s.includes("<") && !cssBad(s))
+    .filter((s) => {
+      if (!s || s.includes("<") || cssBad(s)) return false;
+      const b = s.indexOf("{");
+      if (mode === "decls") return b < 0 && !s.includes("}") && !s.startsWith("@");
+      if (b < 0 || !s.endsWith("}")) return false;
+      const body = s.slice(b + 1, -1);
+      return !s.startsWith("@") && !body.includes("{") && !body.includes("}") && scopedSelectorList(s.slice(0, b));
+    })
     .map((s) => stripControl(s).replace(/&/g, "&amp;").replace(/>/g, "&gt;"));
   return kept.join("\n");
 }
@@ -253,7 +271,7 @@ function cleanAttrs(attrs: Tag["attrs"]): string {
       v = decodeEntities(value).replace(/[\s\u0000-\u001f]+/g, "");
       if (!v.startsWith("#") || cssBad(v)) continue;
     } else if (canon === "style") {
-      const c = cleanCss(value);
+      const c = cleanCss(value, "decls");
       if (!c) continue;
       v = c.replace(/&amp;/g, "&").replace(/&gt;/g, ">").replace(/\n/g, " ");
     } else {
@@ -270,6 +288,7 @@ export function sanitizeSvg(input: string): string {
   const low = asciiLower(s);
   let out = "";
   let i = 0;
+  const stack: string[] = [];
   while (i < s.length) {
     if (s[i] !== "<") {
       let e = s.indexOf("<", i);
@@ -321,24 +340,33 @@ export function sanitizeSvg(input: string): string {
     const lname = asciiLower(tag.name);
     const canon = ELEMENT_MAP.get(lname);
     i = tag.end;
+    const top = stack[stack.length - 1];
+    const textOnly = top === "title" || top === "desc";
     if (!canon) {
       if (!tag.isEnd && !tag.selfClosing && RAW_DROP.has(lname)) i = skipRaw(s, low, i, lname).next;
       continue;
     }
     if (tag.isEnd) {
-      out += `</${canon}>`;
+      // only close elements that are actually open; implicitly close everything opened inside them
+      const at = textOnly ? (canon === top ? stack.length - 1 : -1) : stack.lastIndexOf(canon);
+      if (at < 0) continue;
+      while (stack.length > at) out += `</${stack.pop()}>`;
       continue;
     }
     if (canon === "style") {
       if (tag.selfClosing) continue;
       const r = skipRaw(s, low, i, "style");
-      const css = cleanCss(s.slice(i, r.body));
       i = r.next;
+      if (textOnly) continue;
+      const css = cleanCss(s.slice(tag.end, r.body), "sheet");
       if (css === null) continue;
       out += `<style>${css}</style>`;
       continue;
     }
+    if (textOnly) continue; // inside <title>/<desc> the browser parses HTML: emit text only
     out += `<${canon}${cleanAttrs(tag.attrs)}${tag.selfClosing ? "/" : ""}>`;
+    if (!tag.selfClosing) stack.push(canon);
   }
+  while (stack.length) out += `</${stack.pop()}>`;
   return out;
 }

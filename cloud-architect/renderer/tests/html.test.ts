@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { writeFileSync } from "node:fs";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
+import * as parse5 from "parse5";
 import { toHtml, sanitizeSvg } from "../src/export/html.js";
 import { renderSvg } from "../src/svg.js";
 import { layoutDiagram } from "../src/layout.js";
@@ -11,6 +12,13 @@ const ICON =
   '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 18 18">' +
   '<defs><linearGradient id="a"><stop offset="0" stop-color="#123456"/></linearGradient></defs>' +
   '<path fill="url(#a)" d="M1 1L17 1L9 17z"/><use xlink:href="#a"/></svg>';
+
+interface P5Node {
+  tagName?: string;
+  namespaceURI?: string;
+  attrs?: Array<{ name: string; value: string }>;
+  childNodes?: P5Node[];
+}
 
 const OK_ELEMENTS = /^(?:svg|g|defs|symbol|use|path|rect|circle|ellipse|line|polyline|polygon|text|tspan|title|desc|linearGradient|radialGradient|stop|clipPath|mask|pattern|filter|marker|style|fe[A-Za-z]+)$/;
 
@@ -73,6 +81,20 @@ const PAYLOADS: string[] = [
   '<g style="fill:&#117;rl(https://evil.example/a)"/>',
   '<rect fill="\\75rl(https://evil.example/a)"/>',
 ];
+
+const REPROS: string[] = [
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18"><title>x<rect width="18" height="18"/></svg>',
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18"><desc><title>swallowed</svg>',
+  "</svg><title>",
+  "<svg><desc><title>x",
+  "<svg><g><g></svg>",
+  "</g></g><svg>",
+  "<svg><title><g><rect/></g>text</title><rect/></svg>",
+  "<svg><desc><style>.a{fill:red}</style>t</desc></svg>",
+];
+PAYLOADS.push(...REPROS);
+
+const wellFormed = (out: string) => XMLValidator.validate(`<r>${out}</r>`) === true;
 
 function catalog(): IconCatalog {
   const entry = (id: string): IconEntry => ({ id, provider: "azure", label: id, file: id });
@@ -221,6 +243,7 @@ describe("toHtml", () => {
   it.each(PAYLOADS)("neutralises payload %#: %s", (payload) => {
     const out = sanitizeSvg(payload);
     assertInert(out);
+    expect(wellFormed(out), out).toBe(true);
     expect(sanitizeSvg(out)).toBe(out); // idempotent
     const html = toHtml(diagram(), payload, { n1: 1 });
     const frag = diagramFragment(html);
@@ -270,6 +293,81 @@ describe("toHtml", () => {
       assertInert(out);
       expect(sanitizeSvg(out), s).toBe(out);
     }
+  });
+
+  it("closes unbalanced tags and keeps title/desc text-only", () => {
+    expect(sanitizeSvg("</svg><title>")).toBe("<title></title>");
+    expect(sanitizeSvg("<svg><desc><title>x")).toBe("<svg><desc>x</desc></svg>");
+    expect(sanitizeSvg("<svg><g><g></svg>")).toBe("<svg><g><g></g></g></svg>");
+    expect(sanitizeSvg("</g></g><svg>")).toBe("<svg></svg>");
+    expect(sanitizeSvg('<svg><title>x<rect width="1"/></svg>')).toBe("<svg><title>x</title></svg>");
+  });
+
+  it("handles 5000-level nesting without recursion", () => {
+    const deep = "<g>".repeat(5000) + "x" + "</g>".repeat(2500);
+    const out = sanitizeSvg(deep);
+    expect(out.match(/<g>/g)!.length).toBe(5000);
+    expect(out.match(/<\/g>/g)!.length).toBe(5000);
+    expect(sanitizeSvg(out)).toBe(out);
+  });
+
+  it.each(PAYLOADS)("keeps the page structure intact in a real HTML parser: %#", (payload) => {
+    const out = sanitizeSvg(payload);
+    const page = `<!doctype html><html><body><div class="diagram"><svg>${out}</svg></div><aside id="panel"><p>notes</p></aside><script>1</script></body></html>`;
+    const doc = parse5.parse(page) as unknown as P5Node;
+    const all: P5Node[] = [];
+    const stack: P5Node[] = [doc];
+    while (stack.length) {
+      const n = stack.pop()!;
+      all.push(n);
+      stack.push(...(n.childNodes ?? []));
+    }
+    const diagram = all.find((n) => n.tagName === "div" && n.attrs?.some((a) => a.name === "class" && a.value === "diagram"))!;
+    expect(diagram).toBeTruthy();
+    const aside = all.find((n) => n.tagName === "aside")!;
+    expect(aside, "aside survived").toBeTruthy();
+    expect(all.some((n) => n.tagName === "script" && n.namespaceURI === parse5.html.NS.HTML)).toBe(true);
+    // aside and script are siblings of the diagram, not inside it
+    const inside: P5Node[] = [];
+    const st: P5Node[] = [...(diagram.childNodes ?? [])];
+    while (st.length) {
+      const n = st.pop()!;
+      inside.push(n);
+      st.push(...(n.childNodes ?? []));
+    }
+    expect(inside.some((n) => n.tagName === "aside" || n.tagName === "script")).toBe(false);
+    for (const n of inside) if (n.tagName) expect(n.namespaceURI, `${n.tagName} in ${out}`).toBe(parse5.html.NS.SVG);
+  });
+
+  it("scopes icon CSS to class/id selectors only", () => {
+    const css = "aside,.panel{display:none}body::before{content:'x'}*{opacity:0}svg text{fill:red}a[href]{x:1}@media print{.a{fill:red}}.keep{fill:red}#k .c,.d>.e{stroke:blue}.x:hover{fill:#fff}.p,body{fill:red}";
+    const out = sanitizeSvg(`<svg><style>${css}</style></svg>`);
+    const body = out.slice(out.indexOf("<style>") + 7, out.indexOf("</style>"));
+    expect(body.split("\n")).toEqual([".keep{fill:red}", "#k .c,.d&gt;.e{stroke:blue}", ".x:hover{fill:#fff}"]);
+  });
+
+  it("a hostile icon cannot hijack node or note hooks (end to end)", async () => {
+    const evilIcon =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" data-node=n1>' +
+      "<g data-node=n1 DATA-NOTE = n1 class=lbl><text class=lbl>HIJACK</text></g>" +
+      "<g/data-node='n1'><rect class=a id=b /></g><style>.a{fill:red}</style></svg>";
+    const entry: IconEntry = { id: "azure.a", provider: "azure", label: "a", file: "a" };
+    const cat: IconCatalog = { resolve: () => entry, has: () => true, svg: () => evilIcon, list: () => [entry] };
+    const d = diagram();
+    const l = await layoutDiagram(d);
+    const { svg } = renderSvg(d, l, cat, { showNumbers: true });
+    const html = toHtml(d, svg, l.numbering);
+    const frag = diagramFragment(html);
+    expect(frag.match(/data-node="n1"/g)!.length).toBe(1);
+    expect(frag).not.toMatch(/data-note/i);
+    expect(frag).toContain('class="i0-a"');
+    expect(frag).toContain(".i0-a{fill:red}");
+    // the single n1 group is the renderer's own wrapper (icon svg first, then the label), not the icon's
+    expect(frag).toContain('<g data-node="n1"><svg x="');
+    expect(frag).toContain("Alpha");
+    // page script looks nodes up only among top-level groups and notes only in the panel
+    expect(html).toContain("aside.panel li[data-note]");
+    expect(html).toContain("closest('[data-node]')");
   });
 
   it.runIf(process.env.WRITE_SAMPLES === "1")("writes a sample", async () => {

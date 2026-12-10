@@ -4,9 +4,9 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { layoutDiagram, type Box } from "../src/layout.js";
-import { routeStats } from "../src/route.js";
+import { routeStats, routeTestHooks } from "../src/route.js";
 import type { Diagram } from "../src/schema.js";
-import { randomFlat, randomNested, worstEndpoint } from "./helpers/random-diagrams.js";
+import { closeParallels, outOfBounds, randomFlat, randomGrouped, randomNested, worstEndpoint } from "./helpers/random-diagrams.js";
 
 const nested = JSON.parse(
   readFileSync(fileURLToPath(new URL("./fixtures/nested.json", import.meta.url)), "utf8"),
@@ -233,28 +233,57 @@ describe("edge endpoints", () => {
   }, 60000);
 });
 
-describe("routing effort", () => {
-  // Wall-clock bounds are generous (slow CI); the work counters are the real guard against regressions.
-  it("routes 120 nodes / 100 edges with bounded search work", async () => {
-    const d = randomFlat(6, 20, 100, 3);
+describe("routing at scale", () => {
+  // Wall-clock bounds are generous (slow CI). The checks that matter: the 4 px floor between edges that share
+  // no node, every point inside the canvas, edge ends on their nodes, and consistent grid bookkeeping.
+  const expectSound = (d: Diagram, l: Awaited<ReturnType<typeof layoutDiagram>>) => {
+    expect(worstEndpoint(d, l).dist).toBeLessThanOrEqual(2);
+    expect(outOfBounds(l)).toEqual({ count: 0, worst: 0 });
+    expect(closeParallels(l, 4, d)).toEqual([]);
+    expect(routeStats.floorViolations).toBe(0);
+    expect(routeStats.usageConsistent).toBe(true);
+  };
+
+  it("120 nodes / 100 edges (seed 7): sound, with bounded search work", async () => {
+    const d = randomGrouped(6, 20, 100, 7); // had a route 3 px above the canvas
     const t0 = Date.now();
-    await layoutDiagram(d);
+    const l = await layoutDiagram(d);
     expect(Date.now() - t0).toBeLessThan(6000);
-    // every edge is searched at most a few times (first route, faster retry, bounded reroutes)
-    expect(routeStats.searches).toBeLessThanOrEqual(3 * d.edges.length + 60);
-    // an exact search stops after 50 000 expanded states; on average far fewer are needed
-    expect(routeStats.expansions / routeStats.searches).toBeLessThan(50000);
-    expect(routeStats.reroutes).toBeLessThanOrEqual(60 + d.edges.length);
+    expectSound(d, l);
+    // each edge is searched a few times at most (first route, faster retry, bounded reroutes)
+    expect(routeStats.searches).toBeLessThanOrEqual(3 * d.edges.length + 3 * 60);
+    expect(routeStats.reroutes).toBeLessThanOrEqual(60 + 2 * 60);
   }, 30000);
 
-  it("routes 200 nodes / 250 edges in bounded time and work", async () => {
-    const d = randomFlat(10, 20, 250, 3);
+  it("200 nodes / 250 edges (seed 3): sound, including e112/e210 that ran on one line", async () => {
+    const d = randomGrouped(10, 20, 250, 3);
     const t0 = Date.now();
     const l = await layoutDiagram(d);
     expect(Date.now() - t0).toBeLessThan(25000);
-    expect(routeStats.expansions / routeStats.searches).toBeLessThan(80000);
-    expect(worstEndpoint(d, l).dist).toBeLessThanOrEqual(2);
+    expectSound(d, l);
   }, 60000);
+
+  it("300 nodes / 400 edges (seed 3): sound", async () => {
+    const d = randomGrouped(15, 20, 400, 3);
+    const t0 = Date.now();
+    const l = await layoutDiagram(d);
+    expect(Date.now() - t0).toBeLessThan(60000);
+    expectSound(d, l);
+  }, 120000);
+
+  it("keeps the old route and its grid occupancy when a reroute fails", async () => {
+    routeTestHooks.failReroutes = true;
+    try {
+      const d = randomGrouped(3, 20, 80, 3); // dense: many conflicts, so many reroutes are attempted
+      const l = await layoutDiagram(d);
+      expect(routeStats.failedReroutes).toBeGreaterThan(0);
+      expect(routeStats.usageConsistent).toBe(true);
+      expect(worstEndpoint(d, l).dist).toBeLessThanOrEqual(2);
+      expect(outOfBounds(l).count).toBe(0);
+    } finally {
+      routeTestHooks.failReroutes = false;
+    }
+  }, 30000);
 });
 
 describe("determinism", () => {

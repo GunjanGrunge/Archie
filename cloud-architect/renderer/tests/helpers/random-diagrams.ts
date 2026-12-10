@@ -90,6 +90,47 @@ export function randomFlat(nGroups: number, perGroup: number, nEdges: number, se
   return base({ nodes, groups, edges });
 }
 
+/**
+ * `nGroups` flat groups of `perGroup` nodes with `nEdges` random edges, the same generator (and so the same
+ * diagrams for a seed) as the Task 9 reviewer's probe scripts.
+ */
+export function randomGrouped(nGroups: number, perGroup: number, nEdges: number, seed: number): Diagram {
+  const rnd = rng(seed);
+  const nodes: Diagram["nodes"] = [];
+  const groups: Diagram["groups"] = [];
+  const edges: Diagram["edges"] = [];
+  for (let g = 0; g < nGroups; g++) {
+    const ids: string[] = [];
+    for (let i = 0; i < perGroup; i++) {
+      const id = `n${g}_${i}`;
+      nodes.push({ id, label: `Node ${g}-${i} service`, icon: "generic.server" });
+      ids.push(id);
+    }
+    groups.push({ id: `g${g}`, label: `Group ${g}`, provider: (["aws", "azure", "gcp", "onprem"] as const)[g % 4], kind: "vpc", children: ids });
+  }
+  for (let k = 0; k < nEdges; k++) {
+    const a = nodes[Math.floor(rnd() * nodes.length)].id;
+    const b = nodes[Math.floor(rnd() * nodes.length)].id;
+    if (a !== b) edges.push({ id: `e${k}`, from: a, to: b, label: k % 3 === 0 ? `flow ${k}` : undefined, style: k % 2 ? "dashed" : "solid" });
+  }
+  return base({ nodes, groups, edges });
+}
+
+/** Route points outside [0, width] x [0, height], with how far out the worst one is. */
+export function outOfBounds(l: Layout): { count: number; worst: number } {
+  let count = 0,
+    worst = 0;
+  for (const pts of Object.values(l.edges))
+    for (const p of pts) {
+      const out = Math.max(-p.x, -p.y, p.x - l.width, p.y - l.height);
+      if (out > 0) {
+        count++;
+        worst = Math.max(worst, out);
+      }
+    }
+  return { count, worst };
+}
+
 /** Distance from p to the border of b (0 on the border). */
 export function distToBorder(p: P, b: B): number {
   const inside = p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;

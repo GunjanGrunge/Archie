@@ -122,6 +122,7 @@ export function placeEdgeLabels(
   obstacles: Rect[],
   softObstacles: Rect[],
   borders: Rect[] = [],
+  canvas?: { width: number; height: number },
 ): Map<string, { lines: string[]; box: Rect }> {
   const placed = new Map<string, { lines: string[]; box: Rect }>();
   const segs = edges.flatMap((e) => e.pts.slice(1).map((p, i) => ({ id: e.id, a: e.pts[i], b: p })));
@@ -158,6 +159,8 @@ export function placeEdgeLabels(
         const box = { x: c.x - w / 2, y: c.y - h / 2, w, h };
         let score = 0;
         for (const o of obstacles) if (rectsOverlap(box, o)) score += 1000;
+        // a label must not stick out of the drawing (it would be cut off)
+        if (canvas && (box.x < 2 || box.y < 2 || box.x + box.w > canvas.width - 2 || box.y + box.h > canvas.height - 2)) score += 5000;
         for (const o of softObstacles) if (rectsOverlap(box, o)) score += 400;
         for (const o of placed.values()) if (rectsOverlap(box, { x: o.box.x - 4, y: o.box.y - 2, w: o.box.w + 8, h: o.box.h + 4 })) score += 1000;
         // a label crossed by another line, or sitting on a group border, reads as belonging to that line
@@ -279,6 +282,7 @@ export function renderSvg(
     nodeAreas,
     titleAreas,
     Object.values(layout.groups),
+    { width: layout.width, height: layout.height },
   );
 
   const edgeSvg = (e: DiagramEdge): string => {

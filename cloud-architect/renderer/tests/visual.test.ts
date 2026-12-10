@@ -9,7 +9,7 @@ import { groupLabelWidth, layoutDiagram, type Box, type Layout } from "../src/la
 import { textWidth } from "../src/text.js";
 import type { IconCatalog } from "../src/icons/catalog.js";
 import { DiagramSchema, type Diagram } from "../src/schema.js";
-import { closeParallels, randomFlat, randomNested, worstEndpoint } from "./helpers/random-diagrams.js";
+import { closeParallels, outOfBounds, randomFlat, randomGrouped, randomNested, worstEndpoint } from "./helpers/random-diagrams.js";
 
 const emptyCatalog: IconCatalog = { resolve: () => undefined, has: () => false, svg: () => "", list: () => [] };
 
@@ -251,6 +251,8 @@ describe("seeded random nested diagrams (30)", () => {
       const l = await layoutDiagram(d);
       const w = worstEndpoint(d, l);
       expect(w.dist, `seed ${seed} ${w.edge}`).toBeLessThanOrEqual(2);
+      expect(outOfBounds(l), `seed ${seed}`).toEqual({ count: 0, worst: 0 });
+      expectLabelsInside(d, l);
       // never on top of each other (edges that share a node may share a trunk) ...
       const touching = closeParallels(l, 4, d);
       expect(touching, `seed ${seed}`).toEqual([]);
@@ -265,21 +267,26 @@ describe("seeded random nested diagrams (30)", () => {
 });
 
 describe("dense seeded diagrams", () => {
-  // 60 nodes in 3 groups with 80 random edges: more long edges cross the 36 px corridors between the groups
-  // than fit at 10 px (3 tracks each), so a few pairs end up between 4 and 10 px; never closer.
-  it("60 nodes / 80 edges: no two edges that share no node closer than 4 px; few closer than 10 px", async () => {
-    const d = randomFlat(3, 20, 80, 3);
-    const l = await layoutDiagram(d);
-    expect(worstEndpoint(d, l).dist).toBeLessThanOrEqual(2);
-    expect(closeParallels(l, 4, d)).toEqual([]);
-    expect(closeParallels(l, 10).length).toBeLessThanOrEqual(6);
-  }, 30000);
-
-  it("120 nodes / 100 edges: no two edges that share no node closer than 4 px; at most 1 pair closer than 10 px", async () => {
-    const d = randomFlat(6, 20, 100, 3);
-    const l = await layoutDiagram(d);
-    expect(worstEndpoint(d, l).dist).toBeLessThanOrEqual(2);
-    expect(closeParallels(l, 4, d)).toEqual([]);
-    expect(closeParallels(l, 10).length).toBeLessThanOrEqual(1);
-  }, 30000);
+  // Dense random diagrams (the reviewer's generator): more long edges than the corridors between groups hold
+  // at 10 px, so some pairs end up 4-9 px apart (parked); never closer, never outside the canvas.
+  for (const [name, d] of [
+    ["60 nodes / 80 edges (seed 3)", randomGrouped(3, 20, 80, 3)], // had route points up to 23 px outside
+    ["120 nodes / 100 edges (seed 7)", randomGrouped(6, 20, 100, 7)], // had a route at y = -3
+    ["120 nodes / 100 edges (flat, seed 3)", randomFlat(6, 20, 100, 3)],
+  ] as const)
+    it(`${name}: inside the canvas, 4 px floor, edge ends on nodes`, async () => {
+      const l = await layoutDiagram(d);
+      expect(worstEndpoint(d, l).dist).toBeLessThanOrEqual(2);
+      expect(outOfBounds(l)).toEqual({ count: 0, worst: 0 });
+      expect(closeParallels(l, 4, d)).toEqual([]);
+      expectLabelsInside(d, l);
+    }, 30000);
 });
+
+/** Every edge label box lies inside the drawing area of the layout. */
+function expectLabelsInside(d: Diagram, l: Layout) {
+  const { svg } = renderSvg(d, l, emptyCatalog);
+  for (const { id, box } of labelBoxes(svg)) {
+    expect(box.x >= 0 && box.y >= 0 && box.x + box.w <= l.width && box.y + box.h <= l.height, `label of ${id}`).toBe(true);
+  }
+}

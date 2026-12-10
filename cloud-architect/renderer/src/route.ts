@@ -33,7 +33,19 @@ export interface RouteInput {
 }
 
 /** Work done by the last routeEdges call (for tests: the search effort must stay bounded). */
-export const routeStats = { searches: 0, expansions: 0, reroutes: 0, gridPoints: 0 };
+export const routeStats = {
+  searches: 0,
+  expansions: 0,
+  reroutes: 0,
+  failedReroutes: 0,
+  gridPoints: 0,
+  /** Pairs of edges that share no node and still run closer than FLOOR_SEP (must be 0). */
+  floorViolations: 0,
+  /** Grid occupancy matches the routes in place (checked at the end of every call). */
+  usageConsistent: true,
+};
+/** Test hooks: make every reroute fail, to exercise the restore path. */
+export const routeTestHooks = { failReroutes: false };
 
 const NODE_MARGIN = 10; // routes keep this far from nodes they do not connect
 const GROUP_LANE = 12; // lanes just inside and outside group borders
@@ -55,8 +67,10 @@ const NUDGE_RANGE = 80; // furthest a group of tracks is shifted to find room
 const SCAN = 40; // furthest one track is pushed past its ideal place to find room
 const NUDGE_PASSES = 6;
 const BUCKET = 64; // bucket size of the stretch index used while nudging
-const REROUTE_PER_CONFLICT = 2; // reroute budget: attempts per conflict left after the first nudge ...
+const REROUTE_PER_CONFLICT = 3; // reroute budget: attempts per conflict left after the first nudge ...
 const REROUTE_MAX = 60; // ... and at most this many in all
+const FLOOR_ATTEMPTS = 4; // rounds of last-resort reroutes for lines that still touch
+const CANVAS_CLEAR = 8; // nudged lines stay this far inside the canvas
 const EXACT_LIMIT = 50000; // states an exact search may expand before the faster search takes over
 const FAST_WEIGHT = 1.3;
 const WINDOW_MARGIN = 160; // first search window around a route's two nodes, in pixels ...
@@ -200,7 +214,7 @@ interface RouteRec {
  */
 export function routeEdges(input: RouteInput): Record<string, Pt[]> {
   const { nodes, groups, blocked, portY } = input;
-  routeStats.searches = routeStats.expansions = routeStats.reroutes = 0;
+  routeStats.searches = routeStats.expansions = routeStats.reroutes = routeStats.failedReroutes = 0;
   const nodeIds = Object.keys(nodes);
   const nodeList = nodeIds.map((id) => nodes[id]);
   const nodeIndex = new Map(nodeIds.map((id, i) => [id, i]));
@@ -503,13 +517,25 @@ export function routeEdges(input: RouteInput): Record<string, Pt[]> {
     return simplify(pts);
   }
 
-  function release(id: string) {
-    for (const u of usedBy.get(id) ?? []) {
+  type Used = { axis: number; link: number; p: number; q: number }[];
+  /** Gives up a route's grid occupancy and returns it, so that it can be taken back if a reroute fails. */
+  function release(id: string): Used {
+    const used = usedBy.get(id) ?? [];
+    for (const u of used) {
       usage[u.axis][u.link]--;
       through[u.axis][u.p]--;
       through[u.axis][u.q]--;
     }
     usedBy.delete(id);
+    return used;
+  }
+  function acquire(id: string, used: Used) {
+    for (const u of used) {
+      usage[u.axis][u.link]++;
+      through[u.axis][u.p]++;
+      through[u.axis][u.q]++;
+    }
+    usedBy.set(id, used);
   }
 
   /** Grid links within `d` of the segments of a route (parallel to them, overlapping their span). */
@@ -550,64 +576,101 @@ export function routeEdges(input: RouteInput): Record<string, Pt[]> {
     const s = nodeIndex.get(r.from)!,
       t = nodeIndex.get(r.to)!;
     const pts = s !== t ? search(r.id, s, t, avoid) : undefined;
-    if (!pts && avoid?.hard) return false;
+    if (!pts && avoid) return false;
     r.pts = pts ?? fallback(nodeList[s], nodeList[t]);
     return true;
   };
   recs.forEach((_, ri) => route(ri));
 
-  const env: Env = { nodes: nodeList, groups, blocked };
+  /** Reroutes one edge; when no route is found, the old route and its grid occupancy are kept. */
+  const reroute = (ri: number, avoid: Avoid): boolean => {
+    routeStats.reroutes++;
+    const r = recs[ri];
+    const oldPts = r.pts;
+    const oldUsed = release(r.id);
+    if (!routeTestHooks.failReroutes && route(ri, avoid)) return true;
+    r.pts = oldPts;
+    acquire(r.id, oldUsed);
+    routeStats.failedReroutes++;
+    return false;
+  };
+  const snapshot = () => ({ pts: recs.map((r) => r.pts), used: recs.map((r) => usedBy.get(r.id) ?? []) });
+  const restore = (snap: ReturnType<typeof snapshot>) => {
+    recs.forEach((r, i) => {
+      release(r.id);
+      r.pts = snap.pts[i];
+      acquire(r.id, snap.used[i]);
+    });
+  };
+
+  const env: Env = { nodes: nodeList, groups, blocked, width: input.width, height: input.height };
   const prefer = (a: Seg, b: Seg) => (a.port && a.port === b.port ? PORT_SEP : MIN_SEP);
 
   // Separation with rerouting: the budget depends only on the number of conflicts, never on time.
   let conflicts = separate(recs, env, prefer);
   let budget = Math.min(REROUTE_MAX, REROUTE_PER_CONFLICT * conflicts.length);
   // Keep the best state seen: a round of reroutes can make things worse.
-  let best = { count: conflicts.length, pts: recs.map((r) => r.pts) };
+  let best = { count: conflicts.length, snap: snapshot() };
   let stale = 0;
-  for (let round = 0; conflicts.length && budget > 0 && stale < 2; round++) {
-    for (const [late, early] of conflicts) {
+  for (let round = 0; conflicts.length && budget > 0 && stale < 3; round++) {
+    for (const c of conflicts) {
       if (budget <= 0) break;
       budget--;
-      routeStats.reroutes++;
       // alternate which side of a conflict moves: the later edge, then an earlier one
-      const [victim, keep] = round % 2 === 0 ? [late, early] : [early[0], [late]];
+      const [victim, keep] = round % 2 === 0 ? [c.late, c.early] : [c.early[0], [c.late]];
       const avoid: Avoid = { links: new Set(), hard: false };
       for (const o of keep) linksNear(recs[o].pts, MIN_SEP, avoid.links);
-      release(recs[victim].id);
-      route(victim, avoid);
+      reroute(victim, avoid);
     }
     conflicts = separate(recs, env, prefer);
     if (conflicts.length < best.count) {
-      best = { count: conflicts.length, pts: recs.map((r) => r.pts) };
+      best = { count: conflicts.length, snap: snapshot() };
       stale = 0;
     } else stale++;
   }
   if (conflicts.length > best.count) {
-    recs.forEach((r, i) => (r.pts = best.pts[i]));
+    restore(best.snap);
     conflicts = separate(recs, env, prefer);
   }
 
   // Floor: what is still too close gets the largest gap that fits; edges sharing a node may share a trunk.
   const sharesNode = (a: Seg, b: Seg) => recs[a.ri].from === recs[b.ri].from || recs[a.ri].to === recs[b.ri].to;
+  const floorAt = (sep: number) => (a: Seg, b: Seg) => (sharesNode(a, b) ? 0 : Math.min(prefer(a, b), sep));
   for (const sep of [8, 6, FLOOR_SEP]) {
-    conflicts = separate(recs, env, (a, b) => (sharesNode(a, b) ? 0 : Math.min(prefer(a, b), sep)));
+    conflicts = separate(recs, env, floorAt(sep));
     if (!conflicts.length) break;
   }
-  // Last resort for lines that still touch: reroute with no entry within FLOOR_SEP of the other edges.
-  for (const [late, early] of conflicts.slice(0, REROUTE_MAX)) {
-    const avoid: Avoid = { links: new Set(), hard: true };
-    for (const o of early) linksNear(recs[o].pts, FLOOR_SEP + 1, avoid.links);
-    const old = recs[late].pts;
-    release(recs[late].id);
-    routeStats.reroutes++;
-    if (!route(late, avoid)) recs[late].pts = old;
+  // Last resort for lines that still touch: reroute one of the two edges, with no entry within FLOOR_SEP of the
+  // stretches it touches (only those, so that its own ports stay reachable); then nudge at the floor again.
+  for (let attempt = 0; conflicts.length && attempt < FLOOR_ATTEMPTS; attempt++) {
+    for (const c of conflicts.slice(0, REROUTE_MAX)) {
+      const tryOne = (victim: number, others: Pt[][]) => {
+        const avoid: Avoid = { links: new Set(), hard: true };
+        for (const seg of others) linksNear(seg, FLOOR_SEP + 1, avoid.links);
+        return reroute(victim, avoid);
+      };
+      if (attempt % 2 === 0) tryOne(c.late, c.earlySegs) || tryOne(c.early[0], c.lateSegs);
+      else tryOne(c.early[0], c.lateSegs) || tryOne(c.late, c.earlySegs);
+    }
+    conflicts = separate(recs, env, floorAt(FLOOR_SEP));
   }
-  if (conflicts.length) separate(recs, env, (a, b) => (sharesNode(a, b) ? 0 : Math.min(prefer(a, b), FLOOR_SEP)));
 
+  // Straighten: remove jogs (an edge stepping to another line and back) where that breaks no rule.
+  straighten(recs, env, prefer);
+
+  routeStats.floorViolations = conflicts.length;
+  routeStats.usageConsistent = checkUsage();
   const out: Record<string, Pt[]> = {};
   for (const r of recs) out[r.id] = r.pts;
   return out;
+
+  /** Debug invariant: the occupancy tables equal the sum of the grid links of the routes in place. */
+  function checkUsage(): boolean {
+    const u = [new Int32Array(NP), new Int32Array(NP)];
+    for (const used of usedBy.values()) for (const x of used) u[x.axis][x.link]++;
+    for (let axis = 0; axis < 2; axis++) for (let i = 0; i < NP; i++) if (u[axis][i] !== usage[axis][i]) return false;
+    return true;
+  }
 }
 
 /** Straight three-segment route used only when no grid path exists. */
@@ -629,6 +692,16 @@ interface Env {
   nodes: Rect[];
   groups: Rect[];
   blocked: Rect[];
+  width: number;
+  height: number;
+}
+
+interface Conflict {
+  late: number;
+  early: number[];
+  /** The conflicting stretches of the earlier and of the later edge, as point pairs. */
+  earlySegs: Pt[][];
+  lateSegs: Pt[][];
 }
 
 interface Seg {
@@ -652,9 +725,13 @@ const END_GAP = 12;
 const near = (a: Seg, b: Seg) => overlapLen(a, b) > (a.port || b.port ? -END_GAP : 1);
 
 function segsOf(recs: RouteRec[]): Seg[] {
+  return recs.flatMap((rec, ri) => routeSegs(rec, ri, rec.pts));
+}
+
+/** The stretches of one route (with the given points). */
+function routeSegs(rec: RouteRec, ri: number, r: Pt[]): Seg[] {
   const segs: Seg[] = [];
-  recs.forEach((rec, ri) => {
-    const r = rec.pts;
+  {
     for (let k = 0; k + 1 < r.length; k++) {
       const a = r[k],
         b = r[k + 1];
@@ -673,7 +750,7 @@ function segsOf(recs: RouteRec[]): Seg[] {
         port: k === 0 ? rec.fromBox : k === r.length - 2 ? rec.toBox : undefined,
       });
     }
-  });
+  }
   return segs;
 }
 
@@ -701,7 +778,7 @@ function conflictPairs(segs: Seg[], sepFor: (a: Seg, b: Seg) => number): [number
  * gets too short, and where an endpoint stays on its node's side. Returns the pairs that still conflict, as
  * [edge routed later, edges routed earlier it conflicts with].
  */
-function separate(recs: RouteRec[], env: Env, sepFor: (a: Seg, b: Seg) => number): [number, number[]][] {
+function separate(recs: RouteRec[], env: Env, sepFor: (a: Seg, b: Seg) => number): Conflict[] {
   for (let pass = 0; pass < NUDGE_PASSES; pass++) {
     const segs = segsOf(recs);
     const pairs = conflictPairs(segs, sepFor);
@@ -770,12 +847,17 @@ function separate(recs: RouteRec[], env: Env, sepFor: (a: Seg, b: Seg) => number
   }
   for (const r of recs) r.pts = simplify(r.pts);
   const segs = segsOf(recs);
-  const stuck = new Map<number, Set<number>>();
+  const stuck = new Map<number, Conflict>();
+  const segPts = (sg: Seg) => [recs[sg.ri].pts[sg.k], recs[sg.ri].pts[sg.k + 1]];
   for (const [a, b] of conflictPairs(segs, sepFor)) {
-    const [late, early] = segs[a].ri > segs[b].ri ? [segs[a].ri, segs[b].ri] : [segs[b].ri, segs[a].ri];
-    stuck.set(late, (stuck.get(late) ?? new Set()).add(early));
+    const [l, e] = segs[a].ri > segs[b].ri ? [segs[a], segs[b]] : [segs[b], segs[a]];
+    const c = stuck.get(l.ri) ?? { late: l.ri, early: [], earlySegs: [], lateSegs: [] };
+    if (!c.early.includes(e.ri)) c.early.push(e.ri);
+    c.earlySegs.push(segPts(e));
+    c.lateSegs.push(segPts(l));
+    stuck.set(l.ri, c);
   }
-  return [...stuck.entries()].map(([late, early]) => [late, [...early]]);
+  return [...stuck.values()];
 }
 
 /** Free-track search for one group; applies the move and returns true when it finds room. */
@@ -840,6 +922,9 @@ function allowedTracks(it: Seg, others: Seg[], recs: RouteRec[], env: Env, sepFo
     aLo = (b: Rect) => (H ? b.x : b.y),
     aHi = (b: Rect) => (H ? b.x + b.w : b.y + b.h);
   const ends = [recs[it.ri].fromBox, recs[it.ri].toBox];
+  // stay inside the canvas, clear of its edge
+  lo = Math.max(lo, CANVAS_CLEAR);
+  hi = Math.min(hi, (H ? env.height : env.width) - CANVAS_CLEAR);
   // an endpoint slides along its node's side only (a one-segment route has an endpoint at each end)
   for (const n of [it.k === 0 ? ends[0] : undefined, it.k === r.length - 2 ? ends[1] : undefined]) {
     if (!n) continue;
@@ -965,4 +1050,95 @@ function segBlocked(a: Pt, b: Pt, env: Env, ends: Rect[]): boolean {
   }
   if (env.blocked.some((r) => hits(r, 0))) return true;
   return env.groups.some((g) => alongBorder(a.x, a.y, b.x, b.y, g, BORDER_CLEAR));
+}
+
+/**
+ * Removes jogs: where an edge steps from one line to a parallel one, one of the two parallel stretches is moved
+ * onto the other's line so the step disappears (an edge that goes out and comes back is shortened too). A move
+ * is kept only if every changed stretch stays clear of nodes, titles, group borders and the canvas edge, the
+ * endpoints stay on their node sides with room for the arrowhead, and no changed stretch comes closer to
+ * another edge than `sepFor`.
+ */
+function straighten(recs: RouteRec[], env: Env, sepFor: (a: Seg, b: Seg) => number): void {
+  const segsBy = recs.map((rec, ri) => routeSegs(rec, ri, rec.pts));
+  // stretches bucketed by orientation and line position, kept up to date as routes change
+  const index = new Map<number, Seg[]>();
+  const key = (horizontal: boolean, b: number) => (horizontal ? 1 : -1) * (b * 2 + 1e6);
+  const add = (sg: Seg) => {
+    const k = key(sg.horizontal, Math.floor(sg.c / BUCKET));
+    const list = index.get(k);
+    if (list) list.push(sg);
+    else index.set(k, [sg]);
+  };
+  const remove = (sg: Seg) => {
+    const k = key(sg.horizontal, Math.floor(sg.c / BUCKET));
+    const list = index.get(k)!;
+    list.splice(list.indexOf(sg), 1);
+  };
+  segsBy.forEach((list) => list.forEach(add));
+  const onSide = (p: Pt, n: Rect, horizontal: boolean) =>
+    horizontal ? p.y >= n.y + PORT_INSET && p.y <= n.y + n.h - PORT_INSET : p.x >= n.x + PORT_INSET && p.x <= n.x + n.w - PORT_INSET;
+  const inCanvas = (p: Pt) => p.x >= CANVAS_CLEAR && p.y >= CANVAS_CLEAR && p.x <= env.width - CANVAS_CLEAR && p.y <= env.height - CANVAS_CLEAR;
+  for (let ri = 0; ri < recs.length; ri++) {
+    const rec = recs[ri];
+    const ends = [rec.fromBox, rec.toBox];
+    for (let guard = 0; guard < 32; guard++) {
+      const r = rec.pts;
+      let applied = false;
+      for (let k = 0; k + 2 <= r.length - 2 && !applied; k++) {
+        const horizontal = r[k].y === r[k + 1].y;
+        const c1 = horizontal ? r[k].y : r[k].x,
+          c2 = horizontal ? r[k + 2].y : r[k + 2].x;
+        if (c1 === c2) continue;
+        // move stretch k+2 onto stretch k's line, or stretch k onto stretch k+2's line
+        for (const [moveK, to] of [
+          [k + 2, c1],
+          [k, c2],
+        ] as const) {
+          const cand = r.map((p) => ({ ...p }));
+          for (const p of [cand[moveK], cand[moveK + 1]]) {
+            if (horizontal) p.y = to;
+            else p.x = to;
+          }
+          if (moveK === 0 && !onSide(cand[0], ends[0], horizontal)) continue;
+          if (moveK + 1 === cand.length - 1 && !onSide(cand[cand.length - 1], ends[1], horizontal)) continue;
+          const next = simplify(cand);
+          if (next.length < 2) continue;
+          // arrowhead room at both ends, all inside the canvas, nothing blocked
+          const first = Math.abs(next[1].x - next[0].x) + Math.abs(next[1].y - next[0].y);
+          const n = next.length;
+          const last = Math.abs(next[n - 1].x - next[n - 2].x) + Math.abs(next[n - 1].y - next[n - 2].y);
+          if (first < 10 || last < 10) continue;
+          if (!next.every(inCanvas)) continue;
+          let ok = true;
+          for (let j = 0; j + 1 < n && ok; j++) if (segBlocked(next[j], next[j + 1], env, ends)) ok = false;
+          if (!ok) continue;
+          // no new closeness to other edges
+          const mine = routeSegs(rec, ri, next);
+          const old = segsBy[ri];
+          const same = (a: Seg) => old.some((o) => o.horizontal === a.horizontal && o.c === a.c && o.lo === a.lo && o.hi === a.hi);
+          for (const m of mine) {
+            if (same(m)) continue;
+            for (let b = Math.floor((m.c - PORT_SEP) / BUCKET); b <= Math.floor((m.c + PORT_SEP) / BUCKET) && ok; b++)
+              for (const o of index.get(key(m.horizontal, b)) ?? []) {
+                if (o.ri === ri || !near(m, o)) continue;
+                if (Math.abs(m.c - o.c) < sepFor(m, o) - 1e-6) {
+                  ok = false;
+                  break;
+                }
+              }
+            if (!ok) break;
+          }
+          if (!ok) continue;
+          rec.pts = next;
+          segsBy[ri].forEach(remove);
+          segsBy[ri] = mine;
+          mine.forEach(add);
+          applied = true;
+          break;
+        }
+      }
+      if (!applied) break;
+    }
+  }
 }

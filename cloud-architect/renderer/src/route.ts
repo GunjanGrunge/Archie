@@ -1,6 +1,11 @@
-// Orthogonal edge router used after the nested layout: routes every edge on a sparse grid around node
-// boxes and group titles, crossing group borders only where needed; then gives edges that share a corridor
-// their own tracks at least MIN_SEP apart, rerouting an edge when its corridor is too narrow.
+// Orthogonal edge router used after the nested layout.
+//
+// 1. Every edge is routed by A* on a sparse grid around node boxes and group titles; crossing a group border,
+//    bending and running on or near a line another edge uses all cost extra.
+// 2. Separation: parallel stretches of different edges closer than MIN_SEP get their own tracks (nudging);
+//    when a corridor has no room, one of its edges is rerouted (bounded, deterministic budget).
+// 3. Floor: whatever is still too close is spread with the largest gap that fits, down to FLOOR_SEP; edges
+//    that share a source or target node may share a trunk.
 
 export interface Pt {
   x: number;
@@ -14,9 +19,9 @@ export interface Rect {
 }
 
 export interface RouteInput {
-  /** Node boxes by id. Edges leave and enter on the box border. */
+  /** Node boxes by id (whole pixels). Edges leave and enter on the box border. */
   nodes: Record<string, Rect>;
-  /** Group boxes: crossing their border costs extra, so routes do not weave in and out. */
+  /** Group boxes, nested or disjoint: crossing their border costs extra, so routes do not weave in and out. */
   groups: Rect[];
   /** Areas no edge may pass through (group titles). */
   blocked: Rect[];
@@ -26,6 +31,9 @@ export interface RouteInput {
   /** Distance from a node box's top to the y of its left and right ports (the icon centre). */
   portY: number;
 }
+
+/** Work done by the last routeEdges call (for tests: the search effort must stay bounded). */
+export const routeStats = { searches: 0, expansions: 0, reroutes: 0, gridPoints: 0 };
 
 const NODE_MARGIN = 10; // routes keep this far from nodes they do not connect
 const GROUP_LANE = 12; // lanes just inside and outside group borders
@@ -38,13 +46,21 @@ const BORDER_CLEAR = 5; // no route runs closer than this to a parallel group bo
 const MIN_LINE_GAP = 5; // closest two parallel grid lines may be
 /** Smallest distance between parallel stretches of two different edges; closer lines read as one. */
 export const MIN_SEP = 10;
+/** Distance that is never undercut by edges that do not share a node (when MIN_SEP does not fit). */
+export const FLOOR_SEP = 4;
 const PORT_SEP = 14; // between two edges ending on the same side of one node, so arrowheads stay apart
 const PORT_INSET = 6; // an edge meets a node side at least this far from the side's ends
 const NODE_CLEAR = 3; // nudged lines keep this far from nodes they pass
 const NUDGE_RANGE = 80; // furthest a group of tracks is shifted to find room
-const REROUTE_ROUNDS = 6;
 const SCAN = 40; // furthest one track is pushed past its ideal place to find room
-const MAX_REROUTES = 20; // edges rerouted per round
+const NUDGE_PASSES = 6;
+const BUCKET = 64; // bucket size of the stretch index used while nudging
+const REROUTE_PER_CONFLICT = 2; // reroute budget: attempts per conflict left after the first nudge ...
+const REROUTE_MAX = 60; // ... and at most this many in all
+const EXACT_LIMIT = 50000; // states an exact search may expand before the faster search takes over
+const FAST_WEIGHT = 1.3;
+const WINDOW_MARGIN = 160; // first search window around a route's two nodes, in pixels ...
+const WINDOW_GROW = 0.25; // ... plus this share of the distance between them
 
 /** True when segment a-b runs parallel to and within `clear` of one of r's sides, overlapping it. */
 function alongBorder(ax: number, ay: number, bx: number, by: number, r: Rect, clear: number): boolean {
@@ -132,10 +148,6 @@ function coords(values: number[], keep: number[], lo: number, hi: number): numbe
   return out;
 }
 
-const strictlyInside = (x: number, y: number, r: Rect, pad = 0) =>
-  x > r.x - pad && x < r.x + r.w + pad && y > r.y - pad && y < r.y + r.h + pad;
-const closedInside = (x: number, y: number, r: Rect) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
-
 function simplify(pts: Pt[]): Pt[] {
   const out: Pt[] = [];
   for (const p of pts) {
@@ -150,7 +162,7 @@ function simplify(pts: Pt[]): Pt[] {
   return out;
 }
 
-/** Lines within `d` of each line, per axis: index lists into the same coordinate array. */
+/** Lines within `d` of each line, per axis: index lists into the same sorted coordinate array. */
 function neighbours(vals: number[], d: number): number[][] {
   return vals.map((v, i) => {
     const out: number[] = [];
@@ -160,6 +172,27 @@ function neighbours(vals: number[], d: number): number[][] {
   });
 }
 
+/** First index with vals[i] > v (vals sorted ascending). */
+function upper(vals: number[], v: number): number {
+  let lo = 0,
+    hi = vals.length;
+  while (lo < hi) {
+    const m = (lo + hi) >> 1;
+    if (vals[m] <= v) lo = m + 1;
+    else hi = m;
+  }
+  return lo;
+}
+
+interface RouteRec {
+  id: string;
+  from: string;
+  to: string;
+  fromBox: Rect;
+  toBox: Rect;
+  pts: Pt[];
+}
+
 /**
  * Routes every edge; the result maps edge id to absolute polyline points. The first point lies on the source
  * node's border and the last on the target node's border, and the segment touching a node is perpendicular to
@@ -167,6 +200,7 @@ function neighbours(vals: number[], d: number): number[][] {
  */
 export function routeEdges(input: RouteInput): Record<string, Pt[]> {
   const { nodes, groups, blocked, portY } = input;
+  routeStats.searches = routeStats.expansions = routeStats.reroutes = 0;
   const nodeIds = Object.keys(nodes);
   const nodeList = nodeIds.map((id) => nodes[id]);
   const nodeIndex = new Map(nodeIds.map((id, i) => [id, i]));
@@ -194,50 +228,114 @@ export function routeEdges(input: RouteInput): Record<string, Pt[]> {
   const NX = xs.length,
     NY = ys.length,
     NP = NX * NY;
+  routeStats.gridPoints = NP;
   const xIndex = new Map(xs.map((v, i) => [v, i]));
   const yIndex = new Map(ys.map((v, i) => [v, i]));
   const nearX = neighbours(xs, MIN_SEP);
   const nearY = neighbours(ys, MIN_SEP);
 
-  // Per link (point p to its +x or +y neighbour): -1 free, -2 never usable, k >= 0 usable only by edges of node k.
+  // ---------------------------------------------------------------------------------------------------------
+  // Link table. Per link (point p to its +x or +y neighbour): owner -1 free, -2 never usable, k >= 0 usable only
+  // by edges of node k; crossings = group borders the link crosses. Built row by row (and column by column)
+  // against only the boxes that reach that row, instead of every box for every link.
   const owner = [new Int32Array(NP).fill(-1), new Int32Array(NP).fill(-1)];
   const crossings = [new Uint8Array(NP), new Uint8Array(NP)];
-  for (let j = 0; j < NY; j++) {
-    for (let i = 0; i < NX; i++) {
-      const p = i + j * NX;
-      for (let axis = 0; axis < 2; axis++) {
-        const i2 = axis === 0 ? i + 1 : i,
-          j2 = axis === 0 ? j : j + 1;
-        if (i2 >= NX || j2 >= NY) {
+  const nodeIdx = nodeList.map((_, k) => k);
+  for (let axis = 0; axis < 2; axis++) {
+    const lines = axis === 0 ? ys : xs; // the fixed coordinate of the links
+    const along = axis === 0 ? xs : ys; // the varying coordinate
+    const lo = (r: Rect) => (axis === 0 ? r.y : r.x);
+    const len = (r: Rect) => (axis === 0 ? r.h : r.w);
+    const alo = (r: Rect) => (axis === 0 ? r.x : r.y);
+    const alen = (r: Rect) => (axis === 0 ? r.w : r.h);
+    for (let li = 0; li < lines.length; li++) {
+      const c = lines[li];
+      const rowNodes = nodeIdx.filter((k) => c > lo(nodeList[k]) - NODE_MARGIN && c < lo(nodeList[k]) + len(nodeList[k]) + NODE_MARGIN);
+      const rowBlocked = blocked.filter((r) => c > lo(r) && c < lo(r) + len(r));
+      const rowBorders = groups.filter((g) => Math.abs(c - lo(g)) < BORDER_CLEAR || Math.abs(c - lo(g) - len(g)) < BORDER_CLEAR);
+      const rowGroups = groups.filter((g) => c > lo(g) && c < lo(g) + len(g));
+      for (let ai = 0; ai < along.length; ai++) {
+        const p = axis === 0 ? ai + li * NX : li + ai * NX;
+        if (ai + 1 >= along.length) {
           owner[axis][p] = -2;
           continue;
         }
-        const ax = xs[i],
-          ay = ys[j],
-          bx = xs[i2],
-          by = ys[j2];
-        const mx = (ax + bx) / 2,
-          my = (ay + by) / 2;
+        const a = along[ai],
+          b = along[ai + 1],
+          m = (a + b) / 2;
         let o = -1;
-        for (let k = 0; k < nodeList.length && o !== -2; k++) {
-          const b = nodeList[k];
-          if (closedInside(mx, my, b)) o = -2;
-          else if (strictlyInside(mx, my, b, NODE_MARGIN)) o = o === -1 ? k : -2;
+        for (const k of rowNodes) {
+          const n = nodeList[k];
+          const nlo = alo(n),
+            nhi = alo(n) + alen(n);
+          const closed = m >= nlo && m <= nhi && c >= lo(n) && c <= lo(n) + len(n);
+          if (closed) {
+            o = -2;
+            break;
+          }
+          if (m > nlo - NODE_MARGIN && m < nhi + NODE_MARGIN) o = o === -1 ? k : -2;
+          if (o === -2) break;
         }
-        if (o !== -2 && blocked.some((r) => strictlyInside(mx, my, r))) o = -2;
+        if (o !== -2) for (const r of rowBlocked) if (m > alo(r) && m < alo(r) + alen(r)) o = -2;
         // Never run along a group border: the edge would vanish into the border line.
-        if (o !== -2 && groups.some((g) => alongBorder(ax, ay, bx, by, g, BORDER_CLEAR))) o = -2;
+        if (o !== -2) for (const g of rowBorders) if (Math.max(a, b) > alo(g) && Math.min(a, b) < alo(g) + alen(g)) o = -2;
         owner[axis][p] = o;
-        let c = 0;
-        for (const g of groups) if (strictlyInside(ax, ay, g) !== strictlyInside(bx, by, g)) c++;
-        crossings[axis][p] = c;
+        let cr = 0;
+        for (const g of rowGroups) {
+          const ina = a > alo(g) && a < alo(g) + alen(g);
+          const inb = b > alo(g) && b < alo(g) + alen(g);
+          if (ina !== inb) cr++;
+        }
+        crossings[axis][p] = cr;
       }
     }
   }
 
+  // Innermost group of every grid point, for the search heuristic (crossing borders is expensive).
+  const gParent = groups.map((g, gi) => {
+    let best = -1;
+    groups.forEach((h, hi) => {
+      if (hi === gi || h.w * h.h <= g.w * g.h) return;
+      if (h.x <= g.x && h.y <= g.y && h.x + h.w >= g.x + g.w && h.y + h.h >= g.y + g.h)
+        if (best === -1 || h.w * h.h < groups[best].w * groups[best].h) best = hi;
+    });
+    return best;
+  });
+  const gDepth = groups.map((_, gi) => {
+    let d = 0;
+    for (let p = gParent[gi]; p !== -1; p = gParent[p]) d++;
+    return d;
+  });
+  const inner = new Int16Array(NP).fill(-1);
+  [...groups.keys()]
+    .sort((a, b) => gDepth[a] - gDepth[b])
+    .forEach((gi) => {
+      const g = groups[gi];
+      for (let i = upper(xs, g.x); i < NX && xs[i] < g.x + g.w; i++)
+        for (let j = upper(ys, g.y); j < NY && ys[j] < g.y + g.h; j++) inner[i + j * NX] = gi;
+    });
+  const groupDist = (a: number, b: number) => {
+    let n = 0;
+    while (a !== b) {
+      if (a !== -1 && (b === -1 || gDepth[a] >= gDepth[b])) a = gParent[a];
+      else b = gParent[b];
+      n++;
+    }
+    return n;
+  };
+
+  // ---------------------------------------------------------------------------------------------------------
+  // Search state. Arrays are reset by stamping, so a search touches only the states it visits.
   const usage = [new Uint16Array(NP), new Uint16Array(NP)];
   const through = [new Uint16Array(NP), new Uint16Array(NP)]; // edges passing a point along axis 0 (x) / 1 (y)
   const usedBy = new Map<string, { axis: number; link: number; p: number; q: number }[]>();
+  const dist = new Float64Array(NP * 4);
+  const prev = new Int32Array(NP * 4);
+  const stamp = new Uint32Array(NP * 4);
+  const closed = new Uint32Array(NP * 4);
+  const hStamp = new Uint32Array(NP);
+  const hVal = new Float64Array(NP);
+  let version = 0;
 
   const portsOf = (k: number) => {
     const b = nodeList[k];
@@ -258,99 +356,126 @@ export function routeEdges(input: RouteInput): Record<string, Pt[]> {
     return [1, p - NX];
   };
 
-  const dist = new Float64Array(NP * 4);
-  const prev = new Int32Array(NP * 4);
-  const routes: Record<string, Pt[]> = {};
+  /** Avoidance for a reroute: extra cost (soft) or no entry (hard) on the given links. */
+  type Avoid = { links: Set<number>; hard: boolean };
+  const avoidKey = (axis: number, link: number) => axis * NP + link;
 
-  const order = input.edges
-    .filter((e) => nodeIndex.has(e.from) && nodeIndex.has(e.to))
-    .map((e) => {
-      const a = nodes[e.from],
-        b = nodes[e.to];
-      return { e, len: Math.abs(a.x - b.x) + Math.abs(a.y - b.y) };
-    })
-    .sort((p, q) => p.len - q.len || (p.e.id < q.e.id ? -1 : 1));
-
-  const route = (e: { id: string; from: string; to: string }, avoid?: Set<string>) => {
-    const s = nodeIndex.get(e.from)!,
-      t = nodeIndex.get(e.to)!;
-    let pts: Pt[] | undefined;
-    if (s !== t) pts = search(e.id, s, t, avoid);
-    routes[e.id] = pts ?? fallback(nodeList[s], nodeList[t]);
-  };
-  for (const { e } of order) route(e);
-
-  /** Cost factor for links near lines that other edges already use (same line or within MIN_SEP). */
-  function crowding(axis: number, i: number, j: number): number {
-    let n = 0;
-    if (axis === 0) {
-      n += usage[0][i + j * NX];
-      for (const j2 of nearY[j]) n += usage[0][i + j2 * NX];
-    } else {
-      n += usage[1][i + j * NX];
-      for (const i2 of nearX[i]) n += usage[1][i2 + j * NX];
-    }
-    return Math.min(n, 3);
+  /**
+   * The search first stays inside a window around the two nodes (routes rarely need to go far outside it)
+   * and only searches the whole grid when no route exists inside the window.
+   */
+  function search(id: string, s: number, t: number, avoid?: Avoid): Pt[] | undefined {
+    const a = nodeList[s],
+      b = nodeList[t];
+    const x0 = Math.min(a.x, b.x),
+      y0 = Math.min(a.y, b.y),
+      x1 = Math.max(a.x + a.w, b.x + b.w),
+      y1 = Math.max(a.y + a.h, b.y + b.h);
+    const m = WINDOW_MARGIN + WINDOW_GROW * Math.max(x1 - x0, y1 - y0);
+    const win = [upper(xs, x0 - m) - 1, upper(xs, x1 + m), upper(ys, y0 - m) - 1, upper(ys, y1 + m)];
+    // Exact search with a work limit; when that is not enough, a faster search that may accept a route up to
+    // FAST_WEIGHT times the best cost. Both are deterministic: the limit counts expanded states, not time.
+    return (
+      searchIn(id, s, t, avoid, win, 1, EXACT_LIMIT) ??
+      searchIn(id, s, t, avoid, win, FAST_WEIGHT, Infinity) ??
+      (win[0] > 0 || win[1] < NX || win[2] > 0 || win[3] < NY ? searchIn(id, s, t, avoid, undefined, FAST_WEIGHT, Infinity) : undefined)
+    );
   }
 
-  function search(id: string, s: number, t: number, avoid?: Set<string>): Pt[] | undefined {
-    dist.fill(Infinity);
-    prev.fill(-1);
+  function searchIn(id: string, s: number, t: number, avoid: Avoid | undefined, win: number[] | undefined, weight: number, limit: number): Pt[] | undefined {
+    routeStats.searches++;
+    let expanded = 0;
+    const [wi0, wi1, wj0, wj1] = win ?? [-1, NX, -1, NY];
+    version++;
     const targets = portsOf(t);
-    const goal = new Map(targets.map((q) => [q.p * 4 + OPP[q.dir], q.extra]));
+    const goalState = targets.map((q) => q.p * 4 + OPP[q.dir]);
+    const goalExtra = targets.map((q) => q.extra);
     const tx = targets.map((q) => xs[q.p % NX]),
       ty = targets.map((q) => ys[Math.floor(q.p / NX)]);
+    const tGroup = inner[targets[0].p];
+    // Admissible estimate: distance to the nearest target port, one bend if no straight line reaches it, and
+    // every group border that separates the point from the target. Cached per point for this search.
     const h = (p: number) => {
+      if (hStamp[p] === version) return hVal[p];
       const x = xs[p % NX],
-        y = ys[Math.floor(p / NX)];
+        y = ys[(p / NX) | 0];
       let m = Infinity;
-      for (let i = 0; i < tx.length; i++) m = Math.min(m, Math.abs(x - tx[i]) + Math.abs(y - ty[i]));
+      for (let i = 0; i < 4; i++) {
+        const v = Math.abs(x - tx[i]) + Math.abs(y - ty[i]) + (x !== tx[i] && y !== ty[i] ? BEND : 0);
+        if (v < m) m = v;
+      }
+      m += GROUP_CROSS * groupDist(inner[p], tGroup);
+      hStamp[p] = version;
+      hVal[p] = m;
       return m;
     };
     const heap = new Heap();
-    const starts = new Set<number>();
     for (const q of portsOf(s)) {
       const st = q.p * 4 + q.dir;
-      starts.add(st);
+      stamp[st] = version;
       dist[st] = q.extra;
-      heap.push(q.extra + h(q.p), st);
+      prev[st] = -1;
+      heap.push(q.extra + weight * h(q.p), st);
     }
-    const usable = (o: number) => o === -1 || o === s || o === t;
+    const avoidLinks = avoid?.links;
+    const hard = avoid?.hard ?? false;
     let found = -1;
     while (heap.size) {
       const st = heap.pop();
-      const p = st >> 2,
-        d = st & 3;
-      const g = dist[st];
-      if (goal.has(st)) {
+      if (closed[st] === version) continue; // already expanded with its best cost
+      closed[st] = version;
+      routeStats.expansions++;
+      if (++expanded > limit) return undefined;
+      if (st === goalState[0] || st === goalState[1] || st === goalState[2] || st === goalState[3]) {
         found = st;
         break;
       }
+      const p = st >> 2,
+        d = st & 3;
+      const g = dist[st];
+      const isStart = prev[st] === -1;
+      const i = p % NX,
+        j = (p - i) / NX;
       for (let nd = 0; nd < 4; nd++) {
         if (nd === OPP[d]) continue;
         // An edge leaves its node straight out of the port, never sideways along the node's border.
-        if (nd !== d && starts.has(st)) continue;
-        const i = p % NX,
-          j = (p - i) / NX;
+        if (nd !== d && isStart) continue;
         const ni = i + DX[nd],
           nj = j + DY[nd];
         if (ni < 0 || nj < 0 || ni >= NX || nj >= NY) continue;
-        const [axis, link] = linkOf(p, nd);
-        if (!usable(owner[axis][link])) continue;
+        if (ni <= wi0 || ni >= wi1 || nj <= wj0 || nj >= wj1) continue;
+        const axis = nd < 2 ? 0 : 1;
+        const link = nd === 0 ? p : nd === 1 ? p - 1 : nd === 2 ? p : p - NX;
+        const o = owner[axis][link];
+        if (o !== -1 && o !== s && o !== t) continue;
+        const avoided = avoidLinks !== undefined && avoidLinks.has(axis * NP + link);
+        if (avoided && hard) continue;
         const q = ni + nj * NX;
-        const len = Math.abs(axis === 0 ? xs[ni] - xs[i] : ys[nj] - ys[j]);
-        const li = axis === 0 ? Math.min(i, ni) : i,
-          lj = axis === 0 ? j : Math.min(j, nj);
-        let cost = len * (1 + SHARE * crowding(axis, li, lj)) + GROUP_CROSS * crossings[axis][link];
-        if (avoid?.has(`${axis}:${link}`)) cost += len * 6 + 200;
+        const ns = q * 4 + nd;
+        if (closed[ns] === version) continue;
+        let len: number, crowd: number;
+        if (axis === 0) {
+          len = Math.abs(xs[ni] - xs[i]);
+          const li = ni < i ? ni : i;
+          crowd = usage[0][li + j * NX];
+          for (const j2 of nearY[j]) crowd += usage[0][li + j2 * NX];
+        } else {
+          len = Math.abs(ys[nj] - ys[j]);
+          const lj = nj < j ? nj : j;
+          crowd = usage[1][i + lj * NX];
+          for (const i2 of nearX[i]) crowd += usage[1][i2 + lj * NX];
+        }
+        let cost = len * (1 + SHARE * (crowd < 3 ? crowd : 3)) + GROUP_CROSS * crossings[axis][link];
+        if (avoided) cost += len * 6 + 200;
         if (nd !== d) cost += BEND;
         if (through[1 - axis][q]) cost += CROSS;
-        const ns = q * 4 + nd;
-        const total = g + cost + (goal.get(ns) ?? 0);
-        if (total < dist[ns]) {
+        for (let k = 0; k < 4; k++) if (ns === goalState[k]) cost += goalExtra[k];
+        const total = g + cost;
+        if (stamp[ns] !== version || total < dist[ns]) {
+          stamp[ns] = version;
           dist[ns] = total;
           prev[ns] = st;
-          heap.push(total + h(q), ns);
+          heap.push(total + weight * h(q), ns);
         }
       }
     }
@@ -387,56 +512,102 @@ export function routeEdges(input: RouteInput): Record<string, Pt[]> {
     usedBy.delete(id);
   }
 
-  // Grid links within MIN_SEP of a route's segments: a rerouted edge stays out of that corridor.
-  const linksNear = (pts: Pt[]) => {
-    const out = new Set<string>();
+  /** Grid links within `d` of the segments of a route (parallel to them, overlapping their span). */
+  const linksNear = (pts: Pt[], d: number, into: Set<number>) => {
     for (let k = 0; k + 1 < pts.length; k++) {
       const a = pts[k],
         b = pts[k + 1];
-      if (a.y === b.y) {
-        const lo = Math.min(a.x, b.x),
-          hi = Math.max(a.x, b.x);
-        ys.forEach((y, j) => {
-          if (Math.abs(y - a.y) >= MIN_SEP) return;
-          for (let i = 0; i + 1 < NX; i++) if (xs[i + 1] > lo && xs[i] < hi) out.add(`0:${i + j * NX}`);
-        });
-      } else {
-        const lo = Math.min(a.y, b.y),
-          hi = Math.max(a.y, b.y);
-        xs.forEach((x, i) => {
-          if (Math.abs(x - a.x) >= MIN_SEP) return;
-          for (let j = 0; j + 1 < NY; j++) if (ys[j + 1] > lo && ys[j] < hi) out.add(`1:${i + j * NX}`);
-        });
+      const horizontal = a.y === b.y;
+      const [cs, as] = horizontal ? [ys, xs] : [xs, ys];
+      const c = horizontal ? a.y : a.x;
+      const lo = horizontal ? Math.min(a.x, b.x) : Math.min(a.y, b.y),
+        hi = horizontal ? Math.max(a.x, b.x) : Math.max(a.y, b.y);
+      for (let ci = Math.max(0, upper(cs, c - d) - 1); ci < cs.length && cs[ci] < c + d; ci++) {
+        if (Math.abs(cs[ci] - c) >= d) continue;
+        for (let ai = Math.max(0, upper(as, lo) - 1); ai + 1 < as.length && as[ai] < hi; ai++) {
+          if (as[ai + 1] <= lo) continue;
+          const p = horizontal ? ai + ci * NX : ci + ai * NX;
+          into.add(avoidKey(horizontal ? 0 : 1, p));
+        }
       }
     }
-    return out;
   };
 
-  const edgeOrder = order.map(({ e }) => e);
-  const nudgeAll = () =>
-    nudge(
-      edgeOrder.map((e) => ({ id: e.id, pts: routes[e.id], from: nodes[e.from], to: nodes[e.to] })),
-      groups,
-      nodeList,
-      blocked,
-    );
-  // Give shared corridors separate tracks; when a corridor is too narrow, send one of its edges elsewhere.
-  let before = Infinity;
-  for (let round = 0; ; round++) {
-    const stuck = nudgeAll();
-    // stop when done, out of rounds, or no longer improving
-    if (stuck.length === 0 || round === REROUTE_ROUNDS || stuck.length >= before) break;
-    before = stuck.length;
-    // (bounded, so that very dense diagrams still lay out in reasonable time)
-    for (const [victim, others] of stuck.slice(0, MAX_REROUTES)) {
-      const e = edgeOrder.find((x) => x.id === victim)!;
-      const avoid = new Set<string>();
-      for (const o of others) for (const l of linksNear(routes[o])) avoid.add(l);
-      release(victim);
-      route(e, avoid);
+  // ---------------------------------------------------------------------------------------------------------
+  const order = input.edges
+    .filter((e) => nodeIndex.has(e.from) && nodeIndex.has(e.to))
+    .map((e) => {
+      const a = nodes[e.from],
+        b = nodes[e.to];
+      return { e, len: Math.abs(a.x - b.x) + Math.abs(a.y - b.y) };
+    })
+    .sort((p, q) => p.len - q.len || (p.e.id < q.e.id ? -1 : 1))
+    .map(({ e }) => e);
+  const recs: RouteRec[] = order.map((e) => ({ id: e.id, from: e.from, to: e.to, fromBox: nodes[e.from], toBox: nodes[e.to], pts: [] }));
+
+  const route = (ri: number, avoid?: Avoid): boolean => {
+    const r = recs[ri];
+    const s = nodeIndex.get(r.from)!,
+      t = nodeIndex.get(r.to)!;
+    const pts = s !== t ? search(r.id, s, t, avoid) : undefined;
+    if (!pts && avoid?.hard) return false;
+    r.pts = pts ?? fallback(nodeList[s], nodeList[t]);
+    return true;
+  };
+  recs.forEach((_, ri) => route(ri));
+
+  const env: Env = { nodes: nodeList, groups, blocked };
+  const prefer = (a: Seg, b: Seg) => (a.port && a.port === b.port ? PORT_SEP : MIN_SEP);
+
+  // Separation with rerouting: the budget depends only on the number of conflicts, never on time.
+  let conflicts = separate(recs, env, prefer);
+  let budget = Math.min(REROUTE_MAX, REROUTE_PER_CONFLICT * conflicts.length);
+  // Keep the best state seen: a round of reroutes can make things worse.
+  let best = { count: conflicts.length, pts: recs.map((r) => r.pts) };
+  let stale = 0;
+  for (let round = 0; conflicts.length && budget > 0 && stale < 2; round++) {
+    for (const [late, early] of conflicts) {
+      if (budget <= 0) break;
+      budget--;
+      routeStats.reroutes++;
+      // alternate which side of a conflict moves: the later edge, then an earlier one
+      const [victim, keep] = round % 2 === 0 ? [late, early] : [early[0], [late]];
+      const avoid: Avoid = { links: new Set(), hard: false };
+      for (const o of keep) linksNear(recs[o].pts, MIN_SEP, avoid.links);
+      release(recs[victim].id);
+      route(victim, avoid);
     }
+    conflicts = separate(recs, env, prefer);
+    if (conflicts.length < best.count) {
+      best = { count: conflicts.length, pts: recs.map((r) => r.pts) };
+      stale = 0;
+    } else stale++;
   }
-  return routes;
+  if (conflicts.length > best.count) {
+    recs.forEach((r, i) => (r.pts = best.pts[i]));
+    conflicts = separate(recs, env, prefer);
+  }
+
+  // Floor: what is still too close gets the largest gap that fits; edges sharing a node may share a trunk.
+  const sharesNode = (a: Seg, b: Seg) => recs[a.ri].from === recs[b.ri].from || recs[a.ri].to === recs[b.ri].to;
+  for (const sep of [8, 6, FLOOR_SEP]) {
+    conflicts = separate(recs, env, (a, b) => (sharesNode(a, b) ? 0 : Math.min(prefer(a, b), sep)));
+    if (!conflicts.length) break;
+  }
+  // Last resort for lines that still touch: reroute with no entry within FLOOR_SEP of the other edges.
+  for (const [late, early] of conflicts.slice(0, REROUTE_MAX)) {
+    const avoid: Avoid = { links: new Set(), hard: true };
+    for (const o of early) linksNear(recs[o].pts, FLOOR_SEP + 1, avoid.links);
+    const old = recs[late].pts;
+    release(recs[late].id);
+    routeStats.reroutes++;
+    if (!route(late, avoid)) recs[late].pts = old;
+  }
+  if (conflicts.length) separate(recs, env, (a, b) => (sharesNode(a, b) ? 0 : Math.min(prefer(a, b), FLOOR_SEP)));
+
+  const out: Record<string, Pt[]> = {};
+  for (const r of recs) out[r.id] = r.pts;
+  return out;
 }
 
 /** Straight three-segment route used only when no grid path exists. */
@@ -451,6 +622,15 @@ function fallback(a: Rect, b: Rect): Pt[] {
   return simplify([start, { x: mx, y: start.y }, { x: mx, y: end.y }, end]);
 }
 
+// -------------------------------------------------------------------------------------------------------------
+// Separation (nudging)
+
+interface Env {
+  nodes: Rect[];
+  groups: Rect[];
+  blocked: Rect[];
+}
+
 interface Seg {
   ri: number;
   k: number;
@@ -463,241 +643,326 @@ interface Seg {
   port?: Rect;
 }
 
-const overlapLen = (a: Seg, b: Seg) => Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo);
+const overlapLen = (a: { lo: number; hi: number }, b: { lo: number; hi: number }) => Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo);
+/**
+ * Two stretches on (nearly) one line are close when they overlap; when one of them ends at a node, also when
+ * they are END_GAP or less apart end to end (otherwise the line seems to continue into the other edge).
+ */
+const END_GAP = 12;
+const near = (a: Seg, b: Seg) => overlapLen(a, b) > (a.port || b.port ? -END_GAP : 1);
+
+function segsOf(recs: RouteRec[]): Seg[] {
+  const segs: Seg[] = [];
+  recs.forEach((rec, ri) => {
+    const r = rec.pts;
+    for (let k = 0; k + 1 < r.length; k++) {
+      const a = r[k],
+        b = r[k + 1];
+      if (a.x === b.x && a.y === b.y) continue;
+      const horizontal = a.y === b.y;
+      const before = r[k - 1] ?? a,
+        after = r[k + 2] ?? b;
+      segs.push({
+        ri,
+        k,
+        horizontal,
+        c: horizontal ? a.y : a.x,
+        lo: horizontal ? Math.min(a.x, b.x) : Math.min(a.y, b.y),
+        hi: horizontal ? Math.max(a.x, b.x) : Math.max(a.y, b.y),
+        key: (horizontal ? before.y + after.y : before.x + after.x) + ri * 1e-6,
+        port: k === 0 ? rec.fromBox : k === r.length - 2 ? rec.toBox : undefined,
+      });
+    }
+  });
+  return segs;
+}
+
+/** All pairs of stretches of different edges closer than their required separation (sweep over sorted lines). */
+function conflictPairs(segs: Seg[], sepFor: (a: Seg, b: Seg) => number): [number, number][] {
+  const out: [number, number][] = [];
+  for (const horizontal of [true, false]) {
+    const idx = segs.map((_, i) => i).filter((i) => segs[i].horizontal === horizontal).sort((a, b) => segs[a].c - segs[b].c);
+    for (let x = 0; x < idx.length; x++) {
+      const a = segs[idx[x]];
+      for (let y = x + 1; y < idx.length && segs[idx[y]].c - a.c < PORT_SEP; y++) {
+        const b = segs[idx[y]];
+        if (a.ri === b.ri || !near(a, b)) continue;
+        if (Math.abs(a.c - b.c) < sepFor(a, b) - 1e-6) out.push([idx[x], idx[y]]);
+      }
+    }
+  }
+  return out;
+}
 
 /**
- * Nudging: parallel stretches of different edges closer than MIN_SEP (PORT_SEP for two edges ending on the
- * same side of a node) are given separate tracks. Each group of conflicting stretches is laid out in order
- * (by where the edges come from and go to) at that spacing around its old position, shifted as little as
- * possible so that no track touches a node, a group border, a group title or another edge's line, and no
- * neighbouring segment flips or cuts into a node. Endpoints only ever slide along their node's side.
- * Returns, for each group that found no room, one edge to reroute and the edges it conflicts with.
+ * Gives every group of conflicting stretches separate tracks, `sepFor` apart, as close to where they are as the
+ * surroundings allow. A track is allowed only where its line and both neighbouring segments stay clear of
+ * nodes, group borders, group titles and other edges' lines, where no neighbouring segment flips direction or
+ * gets too short, and where an endpoint stays on its node's side. Returns the pairs that still conflict, as
+ * [edge routed later, edges routed earlier it conflicts with].
  */
-function nudge(
-  list: { id: string; pts: Pt[]; from: Rect; to: Rect }[],
-  groups: Rect[],
-  nodeBoxes: Rect[],
-  blocked: Rect[],
-): [string, string[]][] {
-  const routes = list.map((r) => r.pts);
-  const collect = (): Seg[] => {
-    const segs: Seg[] = [];
-    routes.forEach((r, ri) => {
-      for (let k = 0; k + 1 < r.length; k++) {
-        const a = r[k],
-          b = r[k + 1];
-        if (a.x === b.x && a.y === b.y) continue;
-        const horizontal = a.y === b.y;
-        const before = r[k - 1] ?? a,
-          after = r[k + 2] ?? b;
-        segs.push({
-          ri,
-          k,
-          horizontal,
-          c: horizontal ? a.y : a.x,
-          lo: horizontal ? Math.min(a.x, b.x) : Math.min(a.y, b.y),
-          hi: horizontal ? Math.max(a.x, b.x) : Math.max(a.y, b.y),
-          key: (horizontal ? before.y + after.y : before.x + after.x) + ri * 1e-6,
-          port: k === 0 ? list[ri].from : k === r.length - 2 ? list[ri].to : undefined,
-        });
-      }
-    });
-    return segs;
-  };
-  const sepOf = (a: Seg, b: Seg) => (a.port && a.port === b.port ? PORT_SEP : MIN_SEP);
-  const conflict = (a: Seg, b: Seg) =>
-    a.ri !== b.ri && a.horizontal === b.horizontal && Math.abs(a.c - b.c) < sepOf(a, b) - 1e-6 && overlapLen(a, b) > 1;
-
-  const segBlocked = (a: Pt, b: Pt, near: { nodes: Rect[]; blocked: Rect[]; groups: Rect[] }): boolean => {
-    const box = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) };
-    const hits = (r: Rect, pad: number) =>
-      box.x < r.x + r.w + pad && r.x - pad < box.x + box.w && box.y < r.y + r.h + pad && r.y - pad < box.y + box.h;
-    if (near.nodes.some((n) => hits(n, NODE_CLEAR) && !touchesOnly(box, n))) return true;
-    if (near.blocked.some((r) => hits(r, 0))) return true;
-    return near.groups.some((g) => alongBorder(a.x, a.y, b.x, b.y, g, BORDER_CLEAR));
-  };
-  /** A segment that only meets node n on its border (an edge arriving at a port) is fine. */
-  const touchesOnly = (box: Rect, n: Rect) => {
-    const inner = { x: n.x + 0.5, y: n.y + 0.5, w: n.w - 1, h: n.h - 1 };
-    const crosses = box.x < inner.x + inner.w && inner.x < box.x + box.w && box.y < inner.y + inner.h && inner.y < box.y + box.h;
-    if (crosses) return false;
-    // within the clearance zone but not inside: allowed only when the segment ends on n's border
-    const onBorderX = box.w === 0 ? false : box.x === n.x + n.w || box.x + box.w === n.x;
-    const onBorderY = box.h === 0 ? false : box.y === n.y + n.h || box.y + box.h === n.y;
-    return onBorderX || onBorderY;
-  };
-
-  const keyOf = (sg: Seg) => `${sg.ri}:${sg.k}`;
-  /** Lays the given stretches out on separate tracks if there is room anywhere within NUDGE_RANGE. */
-  const solve = (items: Seg[], others: Seg[]): boolean => {
-    items.sort((a, b) => a.key - b.key);
-    // Track offsets: consecutive items of different edges at their separation, same edge on one track.
-    const rel: number[] = [0];
-    for (let i = 1; i < items.length; i++) rel.push(rel[i - 1] + (items[i].ri === items[i - 1].ri ? 0 : sepOf(items[i], items[i - 1])));
-    const mid = items.reduce((s, it) => s + it.c, 0) / items.length;
-    const half = rel[rel.length - 1] / 2;
-    // Only things near the items can be touched by their moves: filter once.
-    const reach = NUDGE_RANGE + SCAN + half + PORT_SEP;
-    let x0 = Infinity,
-      y0 = Infinity,
-      x1 = -Infinity,
-      y1 = -Infinity;
-    for (const it of items)
-      for (const p of routes[it.ri].slice(Math.max(0, it.k - 1), it.k + 3)) {
-        x0 = Math.min(x0, p.x);
-        y0 = Math.min(y0, p.y);
-        x1 = Math.max(x1, p.x);
-        y1 = Math.max(y1, p.y);
-      }
-    const area = { x: x0 - reach, y: y0 - reach, w: x1 - x0 + 2 * reach, h: y1 - y0 + 2 * reach };
-    const inArea = (r: Rect) => r.x < area.x + area.w && area.x < r.x + r.w && r.y < area.y + area.h && area.y < r.y + r.h;
-    const near = { nodes: nodeBoxes.filter(inArea), blocked: blocked.filter(inArea), groups: groups.filter(inArea) };
-    const nearOthers = others.filter((o) =>
-      o.horizontal
-        ? o.c > area.y && o.c < area.y + area.h && o.hi > area.x && o.lo < area.x + area.w
-        : o.c > area.x && o.c < area.x + area.w && o.hi > area.y && o.lo < area.y + area.h,
-    );
-    /** Moves the items to the given tracks on copies of their routes; undefined when that breaks a rule. */
-    const tryTracks = (tracks: number[], only?: number): Map<number, Pt[]> | undefined => {
-      const copy = new Map<number, Pt[]>();
-      const which = only === undefined ? items.map((_, i) => i) : [only];
-      for (const i of which) {
-        const it = items[i];
-        const t = tracks[i];
-        const r = copy.get(it.ri) ?? routes[it.ri].map((p) => ({ ...p }));
-        copy.set(it.ri, r);
-        const a = r[it.k],
-          b = r[it.k + 1];
-        if (it.horizontal) {
-          a.y = t;
-          b.y = t;
-        } else {
-          a.x = t;
-          b.x = t;
-        }
-      }
-      for (const i of which) {
-        const it = items[i];
-        const r = copy.get(it.ri)!;
-        const t = tracks[i];
-        // Endpoints slide along their node's side only.
-        if (it.port) {
-          const n = it.port;
-          const [lo, hi] = it.horizontal ? [n.y + PORT_INSET, n.y + n.h - PORT_INSET] : [n.x + PORT_INSET, n.x + n.w - PORT_INSET];
-          if (t < lo || t > hi) return undefined;
-        }
-        for (let k = Math.max(0, it.k - 1); k <= Math.min(r.length - 2, it.k + 1); k++) {
-          const a = r[k],
-            b = r[k + 1];
-          if (k !== it.k) {
-            // a neighbouring segment keeps its direction and enough length (arrowhead room at a port)
-            const o = routes[it.ri];
-            const was = o[k + 1].x - o[k].x + o[k + 1].y - o[k].y;
-            const now = b.x - a.x + b.y - a.y;
-            const min = k === 0 || k === r.length - 2 ? 10 : 4;
-            // (an inner jog may shrink to nothing: the two parallel stretches then join into one line)
-            const collapses = now === 0 && min === 4;
-            if (!collapses && (Math.sign(was) !== Math.sign(now) || Math.abs(now) < min)) return undefined;
-          }
-          if (segBlocked(a, b, near)) return undefined;
-        }
-        // no new conflict with stretches outside this group
-        const me = { ...it, c: t };
-        if (nearOthers.some((o) => o.ri !== it.ri && conflict(me, o))) return undefined;
-      }
-      return copy;
-    };
-    // Greedy: from a starting track, each item takes the first allowed track at or after its ideal one and at
-    // least its separation past the previous item's; try starting tracks in order of distance from the middle.
-    for (let d = 0; d <= NUDGE_RANGE; d++)
-      for (const shift of d === 0 ? [0] : [d, -d]) {
-        const base = Math.round(mid - half + shift);
-        const tracks: number[] = [];
-        let ok = true;
-        for (let i = 0; i < items.length && ok; i++) {
-          const ideal = base + rel[i];
-          let t = i === 0 ? ideal : Math.max(ideal, tracks[i - 1] + (items[i].ri === items[i - 1].ri ? 0 : sepOf(items[i], items[i - 1])));
-          if (i > 0 && items[i].ri === items[i - 1].ri) t = tracks[i - 1];
-          tracks.push(t);
-          while (!tryTracks(tracks, i)) {
-            if (items[i].ri === items[i - 1]?.ri || t >= ideal + SCAN) {
-              ok = false;
-              break;
-            }
-            t += 1;
-            tracks[i] = t;
-          }
-        }
-        if (!ok) continue;
-        const res = tryTracks(tracks);
-        if (!res) continue;
-        for (const [ri, pts] of res) routes[ri].forEach((p, i) => Object.assign(p, { x: pts[i].x, y: pts[i].y }));
-        return true;
-      }
-    return false;
-  };
-
-  for (let pass = 0; pass < 6; pass++) {
-    const segs = collect();
+function separate(recs: RouteRec[], env: Env, sepFor: (a: Seg, b: Seg) => number): [number, number[]][] {
+  for (let pass = 0; pass < NUDGE_PASSES; pass++) {
+    const segs = segsOf(recs);
+    const pairs = conflictPairs(segs, sepFor);
+    if (!pairs.length) return [];
     // Connected groups of conflicting stretches.
     const parent = segs.map((_, i) => i);
     const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+    for (const [a, b] of pairs) parent[find(a)] = find(b);
+    const comps = new Map<number, number[]>();
+    for (const [a, b] of pairs)
+      for (const i of [a, b]) {
+        const r = find(i);
+        const list = comps.get(r) ?? [];
+        if (!list.includes(i)) list.push(i);
+        comps.set(r, list);
+      }
+    // Stretches bucketed by line position: a group only ever looks at stretches within its reach.
+    const index = new Map<number, number[]>();
+    const bucketKey = (horizontal: boolean, c: number) => (horizontal ? 1 : -1) * (Math.floor(c / BUCKET) * 2 + 1e6);
+    segs.forEach((sg, i) => {
+      const k = bucketKey(sg.horizontal, sg.c);
+      const list = index.get(k);
+      if (list) list.push(i);
+      else index.set(k, [i]);
+    });
+    const REACH = NUDGE_RANGE + SCAN + PORT_SEP + 1;
+    const around = (items: Seg[]): number[] => {
+      const out = new Set<number>();
+      for (const it of items)
+        for (let b = Math.floor((it.c - REACH) / BUCKET); b <= Math.floor((it.c + REACH) / BUCKET); b++)
+          for (const i of index.get(bucketKey(it.horizontal, b * BUCKET)) ?? []) out.add(i);
+      return [...out].sort((a, b) => a - b);
+    };
+    const moved = new Set<number>(); // routes moved in this pass: their stretches are stale until the next pass
     let any = false;
-    for (const horizontal of [true, false]) {
-      const idx = segs.map((s, i) => [s, i] as const).filter(([s]) => s.horizontal === horizontal).sort((a, b) => a[0].c - b[0].c);
-      for (let x = 0; x < idx.length; x++)
-        for (let y = x + 1; y < idx.length && idx[y][0].c - idx[x][0].c < PORT_SEP; y++)
-          if (conflict(idx[x][0], idx[y][0])) {
-            parent[find(idx[x][1])] = find(idx[y][1]);
-            any = true;
-          }
-    }
-    if (!any) break;
-    const comps = new Map<number, string[]>();
-    segs.forEach((sg, i) => comps.set(find(i), [...(comps.get(find(i)) ?? []), keyOf(sg)]));
-    let moved = false;
-    for (const keys of comps.values()) {
-      if (keys.length < 2) continue;
-      const members = new Set(keys);
-      let solved = false;
-      let items: Seg[] = [];
-      // When a group has no room, solve it together with the nearby stretches that hem it in.
-      for (let grow = 0; grow < 3 && !solved; grow++) {
-        const cur = collect();
-        items = cur.filter((sg) => members.has(keyOf(sg)));
-        if (!items.some((x) => items.some((y) => conflict(x, y)))) {
-          solved = true; // an earlier group's move already separated these
+    for (const members of comps.values()) {
+      if (members.some((i) => moved.has(segs[i].ri))) continue;
+      let set = new Set(members);
+      for (let grow = 0; grow < 3; grow++) {
+        const items = [...set].map((i) => segs[i]);
+        const nearby = around(items);
+        const others = nearby.filter((i) => !set.has(i) && !moved.has(segs[i].ri)).map((i) => segs[i]);
+        const staleNear = nearby.some(
+          (i) => !set.has(i) && moved.has(segs[i].ri) && items.some((it) => it.horizontal === segs[i].horizontal && overlapLen(it, segs[i]) > 1 && Math.abs(it.c - segs[i].c) < NUDGE_RANGE + SCAN),
+        );
+        if (staleNear) break; // decide in the next pass, with fresh positions
+        if (solveGroup(items, others, recs, env, sepFor)) {
+          for (const it of items) moved.add(it.ri);
+          any = true;
           break;
         }
-        const others = cur.filter((sg) => !members.has(keyOf(sg)));
-        if (solve(items, others)) {
-          solved = true;
-          moved = true;
-          break;
-        }
+        // No room: solve together with the stretches that hem the group in.
         const reach = (grow + 2) * MIN_SEP;
-        const add = others.filter((o) => items.some((it) => it.horizontal === o.horizontal && it.ri !== o.ri && Math.abs(it.c - o.c) < reach && overlapLen(it, o) > 1));
+        const add: number[] = [];
+        for (const i of nearby) {
+          const o = segs[i];
+          if (set.has(i) || moved.has(o.ri)) continue;
+          if (items.some((it) => it.horizontal === o.horizontal && it.ri !== o.ri && Math.abs(it.c - o.c) < reach && overlapLen(it, o) > 1)) add.push(i);
+        }
         if (!add.length) break;
-        for (const o of add) members.add(keyOf(o));
+        set = new Set([...set, ...add]);
       }
     }
-    if (!moved) break;
+    for (const r of recs) r.pts = simplify(r.pts);
+    if (!any) break;
   }
-  for (const r of routes) {
-    const s = simplify(r);
-    r.length = 0;
-    r.push(...s);
+  for (const r of recs) r.pts = simplify(r.pts);
+  const segs = segsOf(recs);
+  const stuck = new Map<number, Set<number>>();
+  for (const [a, b] of conflictPairs(segs, sepFor)) {
+    const [late, early] = segs[a].ri > segs[b].ri ? [segs[a].ri, segs[b].ri] : [segs[b].ri, segs[a].ri];
+    stuck.set(late, (stuck.get(late) ?? new Set()).add(early));
   }
-  // Every pair that still conflicts: the edge routed later is sent through another corridor.
-  const final = collect();
-  const stuck = new Map<string, Set<string>>();
-  for (let x = 0; x < final.length; x++)
-    for (let y = x + 1; y < final.length; y++) {
-      if (!conflict(final[x], final[y])) continue;
-      const [late, early] = final[x].ri > final[y].ri ? [final[x].ri, final[y].ri] : [final[y].ri, final[x].ri];
-      const set = stuck.get(list[late].id) ?? new Set<string>();
-      set.add(list[early].id);
-      stuck.set(list[late].id, set);
+  return [...stuck.entries()].map(([late, early]) => [late, [...early]]);
+}
+
+/** Free-track search for one group; applies the move and returns true when it finds room. */
+function solveGroup(items: Seg[], others: Seg[], recs: RouteRec[], env: Env, sepFor: (a: Seg, b: Seg) => number): boolean {
+  items.sort((a, b) => a.key - b.key);
+  const gap = (i: number) => (items[i].ri === items[i - 1].ri ? 0 : sepFor(items[i], items[i - 1]));
+  const rel: number[] = [0];
+  for (let i = 1; i < items.length; i++) rel.push(rel[i - 1] + gap(i));
+  const mid = items.reduce((s, it) => s + it.c, 0) / items.length;
+  const half = rel[rel.length - 1] / 2;
+
+  // Allowed tracks per item as sorted, disjoint closed integer intervals.
+  const allowed = items.map((it) => allowedTracks(it, others, recs, env, sepFor));
+  const firstAllowed = (i: number, t: number): number => {
+    for (const [a, b] of allowed[i]) {
+      if (t <= b) return Math.max(t, a);
     }
-  return [...stuck.entries()].map(([id, o]) => [id, [...o]]);
+    return Infinity;
+  };
+
+  for (let d = 0; d <= NUDGE_RANGE; d++)
+    for (const shift of d === 0 ? [0] : [d, -d]) {
+      const base = Math.round(mid - half + shift);
+      const tracks: number[] = [];
+      let ok = true;
+      for (let i = 0; i < items.length && ok; i++) {
+        const ideal = base + rel[i];
+        let t: number;
+        if (i > 0 && items[i].ri === items[i - 1].ri) {
+          t = tracks[i - 1];
+          ok = firstAllowed(i, t) === t;
+        } else {
+          t = firstAllowed(i, i === 0 ? ideal : Math.max(ideal, tracks[i - 1] + gap(i)));
+          ok = t <= ideal + SCAN;
+        }
+        tracks.push(t);
+      }
+      if (!ok) continue;
+      const res = applyTracks(items, tracks, others, recs, env, sepFor);
+      if (!res) continue;
+      for (const [ri, pts] of res) recs[ri].pts = pts;
+      return true;
+    }
+  return false;
+}
+
+/**
+ * Integer positions where one stretch may be moved, as sorted closed intervals: within its node side (at a
+ * port), keeping its neighbouring segments' direction and length, off nodes, titles and group borders along its
+ * span and along its neighbours' lines, and `sepFor` away from parallel stretches outside the group.
+ */
+function allowedTracks(it: Seg, others: Seg[], recs: RouteRec[], env: Env, sepFor: (a: Seg, b: Seg) => number): [number, number][] {
+  const r = recs[it.ri].pts;
+  let lo = -1e9,
+    hi = 1e9;
+  const H = it.horizontal;
+  // coordinate across the stretch (the one that moves) and along it
+  const across = (p: Pt) => (H ? p.y : p.x);
+  const alongOf = (p: Pt) => (H ? p.x : p.y);
+  const rLo = (b: Rect) => (H ? b.y : b.x),
+    rHi = (b: Rect) => (H ? b.y + b.h : b.x + b.w),
+    aLo = (b: Rect) => (H ? b.x : b.y),
+    aHi = (b: Rect) => (H ? b.x + b.w : b.y + b.h);
+  const ends = [recs[it.ri].fromBox, recs[it.ri].toBox];
+  // an endpoint slides along its node's side only (a one-segment route has an endpoint at each end)
+  for (const n of [it.k === 0 ? ends[0] : undefined, it.k === r.length - 2 ? ends[1] : undefined]) {
+    if (!n) continue;
+    lo = Math.max(lo, rLo(n) + PORT_INSET);
+    hi = Math.min(hi, rHi(n) - PORT_INSET);
+  }
+  const forbid: [number, number][] = []; // open intervals
+  // neighbouring segments: keep direction and length; their lines must not run into a node
+  for (const nk of [it.k - 1, it.k + 1]) {
+    if (nk < 0 || nk + 1 >= r.length) continue;
+    const far = nk === it.k - 1 ? r[nk] : r[nk + 1];
+    const f = across(far);
+    const min = nk === 0 || nk === r.length - 2 ? 10 : 4;
+    if (it.c > f) lo = Math.max(lo, f + min);
+    else hi = Math.min(hi, f - min);
+    const line = alongOf(far); // the neighbour runs across at this along-coordinate
+    for (const n of env.nodes) {
+      if (ends.includes(n) && (nk === 0 || nk === r.length - 2)) continue;
+      if (!(line > aLo(n) - NODE_CLEAR && line < aHi(n) + NODE_CLEAR)) continue;
+      if (it.c > f && rLo(n) >= f) hi = Math.min(hi, rLo(n) - NODE_CLEAR);
+      if (it.c < f && rHi(n) <= f) lo = Math.max(lo, rHi(n) + NODE_CLEAR);
+    }
+  }
+  // the stretch itself
+  for (const n of env.nodes) {
+    if (it.port === n) continue;
+    if (it.hi > aLo(n) - NODE_CLEAR && it.lo < aHi(n) + NODE_CLEAR) forbid.push([rLo(n) - NODE_CLEAR, rHi(n) + NODE_CLEAR]);
+  }
+  for (const b of env.blocked) if (it.hi > aLo(b) && it.lo < aHi(b)) forbid.push([rLo(b), rHi(b)]);
+  for (const g of env.groups)
+    if (it.hi > aLo(g) && it.lo < aHi(g)) {
+      forbid.push([rLo(g) - BORDER_CLEAR, rLo(g) + BORDER_CLEAR]);
+      forbid.push([rHi(g) - BORDER_CLEAR, rHi(g) + BORDER_CLEAR]);
+    }
+  for (const o of others) {
+    if (o.horizontal !== H || o.ri === it.ri || !near(it, o)) continue;
+    const s = sepFor(it, o);
+    if (s > 0) forbid.push([o.c - s, o.c + s]);
+  }
+  // integer closed intervals
+  let a = Math.ceil(lo),
+    bnd = Math.floor(hi);
+  if (a > bnd) return [];
+  const closed = forbid
+    .map(([x, y]) => [Math.floor(x) + 1, Math.ceil(y) - 1] as [number, number])
+    .filter(([x, y]) => x <= y && y >= a && x <= bnd)
+    .sort((p, q) => p[0] - q[0]);
+  const out: [number, number][] = [];
+  for (const [x, y] of closed) {
+    if (x > a) out.push([a, Math.min(x - 1, bnd)]);
+    a = Math.max(a, y + 1);
+    if (a > bnd) break;
+  }
+  if (a <= bnd) out.push([a, bnd]);
+  return out;
+}
+
+/** Moves the items to the given tracks on copies of their routes and checks the result exactly. */
+function applyTracks(
+  items: Seg[],
+  tracks: number[],
+  others: Seg[],
+  recs: RouteRec[],
+  env: Env,
+  sepFor: (a: Seg, b: Seg) => number,
+): Map<number, Pt[]> | undefined {
+  const copy = new Map<number, Pt[]>();
+  items.forEach((it, i) => {
+    const r = copy.get(it.ri) ?? recs[it.ri].pts.map((p) => ({ ...p }));
+    copy.set(it.ri, r);
+    for (const p of [r[it.k], r[it.k + 1]]) {
+      if (it.horizontal) p.y = tracks[i];
+      else p.x = tracks[i];
+    }
+  });
+  // items of different edges keep their separation from each other
+  for (let i = 0; i < items.length; i++)
+    for (let j = i + 1; j < items.length; j++) {
+      const a = items[i],
+        b = items[j];
+      if (a.ri === b.ri || a.horizontal !== b.horizontal || !near(a, b)) continue;
+      if (Math.abs(tracks[i] - tracks[j]) < sepFor(a, b) - 1e-6) return undefined;
+    }
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    const r = copy.get(it.ri)!;
+    const o = recs[it.ri].pts;
+    const ends = [recs[it.ri].fromBox, recs[it.ri].toBox];
+    for (let k = Math.max(0, it.k - 1); k <= Math.min(r.length - 2, it.k + 1); k++) {
+      const a = r[k],
+        b = r[k + 1];
+      if (k !== it.k) {
+        const was = o[k + 1].x - o[k].x + o[k + 1].y - o[k].y;
+        const now = b.x - a.x + b.y - a.y;
+        const min = k === 0 || k === r.length - 2 ? 10 : 4;
+        if (Math.sign(was) !== Math.sign(now) || Math.abs(now) < min) return undefined;
+      }
+      if (segBlocked(a, b, env, ends)) return undefined;
+    }
+    // endpoints stay on their node's side
+    const onSide = (p: Pt, n: Rect) =>
+      it.horizontal ? p.y >= n.y + PORT_INSET && p.y <= n.y + n.h - PORT_INSET : p.x >= n.x + PORT_INSET && p.x <= n.x + n.w - PORT_INSET;
+    if (it.k === 0 && !onSide(r[0], ends[0])) return undefined;
+    if (it.k === r.length - 2 && !onSide(r[r.length - 1], ends[1])) return undefined;
+    const me = { ...it, c: tracks[i] };
+    for (const ot of others) {
+      if (ot.ri === it.ri || ot.horizontal !== it.horizontal || !near(me, ot)) continue;
+      if (Math.abs(me.c - ot.c) < sepFor(me, ot) - 1e-6) return undefined;
+    }
+  }
+  return copy;
+}
+
+/** A segment may touch its own end nodes only on their border; it keeps clear of every other box. */
+function segBlocked(a: Pt, b: Pt, env: Env, ends: Rect[]): boolean {
+  const box = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) };
+  const hits = (r: Rect, pad: number) =>
+    box.x < r.x + r.w + pad && r.x - pad < box.x + box.w && box.y < r.y + r.h + pad && r.y - pad < box.y + box.h;
+  for (const n of env.nodes) {
+    if (ends.includes(n)) {
+      if (hits({ x: n.x + 0.5, y: n.y + 0.5, w: n.w - 1, h: n.h - 1 }, 0)) return true;
+    } else if (hits(n, NODE_CLEAR)) return true;
+  }
+  if (env.blocked.some((r) => hits(r, 0))) return true;
+  return env.groups.some((g) => alongBorder(a.x, a.y, b.x, b.y, g, BORDER_CLEAR));
 }

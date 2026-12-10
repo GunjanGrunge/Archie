@@ -110,6 +110,20 @@ describe("render", () => {
     expect(readFileSync(file, "utf8")).toBe("keep me");
   });
 
+  it("refuses an --out folder below a file before rendering anything", async () => {
+    const dir = freshDir("out under file");
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, "taken.txt");
+    writeFileSync(file, "keep me");
+    const c = capture();
+    const t0 = Date.now();
+    expect(await main(["render", FIXTURE, "--out", join(file, "sub", "deeper"), "--cache-dir", cache])).toBe(2);
+    expect(Date.now() - t0).toBeLessThan(500);
+    expect(c.err.trim().split("\n")).toHaveLength(1);
+    expect(c.err).toContain("is a file");
+    expect(readFileSync(file, "utf8")).toBe("keep me");
+  });
+
   it("writes only the requested formats", async () => {
     const d = { ...fixture, title: "Only PNG", nodes: fixture.nodes.slice(0, 2), groups: [], edges: [] };
     const out = freshDir("png only");

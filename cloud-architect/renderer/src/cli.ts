@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildCatalog, defaultAliasesPath, type IconCatalog } from "./icons/catalog.js";
 import { defaultCacheDir, ensureIconPacks, IconSetupError, loadSources } from "./icons/fetch.js";
@@ -164,9 +164,16 @@ async function render(args: string[]): Promise<number> {
   if (outOption === undefined) throw new UsageError("--out <dir> is required");
   const formats = parseFormats(options.get("formats"));
   const outDir = resolve(outOption);
-  if (existsSync(outDir) && !statSync(outDir).isDirectory()) {
-    console.error(`--out "${outDir}" is a file, not a folder: choose a folder for the output files.`);
-    return EXIT_USAGE;
+  // The folder, or the nearest part of its path that exists, must be a folder (not a file).
+  for (let p = outDir; ; p = dirname(p)) {
+    if (existsSync(p)) {
+      if (!statSync(p).isDirectory()) {
+        console.error(`--out "${outDir}": "${p}" is a file, not a folder: choose a folder for the output files.`);
+        return EXIT_USAGE;
+      }
+      break;
+    }
+    if (dirname(p) === p) break;
   }
 
   const input = readJson(positional[0]);

@@ -111,9 +111,16 @@ export function worstEndpoint(d: Diagram, l: Layout): { dist: number; edge?: str
 
 /**
  * Pairs of parallel segments of different edges that run closer than `sep` to each other over more than
- * 10 px; such lines read as one line.
+ * 10 px; such lines read as one line. With a diagram, pairs of edges that share a source or a target node
+ * (a shared trunk) are not counted.
  */
-export function closeParallels(l: Layout, sep = 10): string[] {
+export function closeParallels(l: Layout, sep = 10, exemptSharedNodes?: Diagram): string[] {
+  const ends = new Map((exemptSharedNodes?.edges ?? []).map((e) => [e.id, e]));
+  const shares = (a: string, b: string) => {
+    const x = ends.get(a),
+      y = ends.get(b);
+    return !!x && !!y && (x.from === y.from || x.to === y.to);
+  };
   const segs: { id: string; a: P; b: P }[] = [];
   for (const [id, pts] of Object.entries(l.edges)) for (let i = 1; i < pts.length; i++) segs.push({ id, a: pts[i - 1], b: pts[i] });
   const out: string[] = [];
@@ -121,7 +128,8 @@ export function closeParallels(l: Layout, sep = 10): string[] {
     for (let j = i + 1; j < segs.length; j++) {
       const s = segs[i],
         t = segs[j];
-      if (s.id === t.id) continue;
+      if (s.id === t.id || shares(s.id, t.id)) continue;
+      if ((s.a.x === s.b.x && s.a.y === s.b.y) || (t.a.x === t.b.x && t.a.y === t.b.y)) continue;
       const sh = s.a.y === s.b.y,
         th = t.a.y === t.b.y;
       if (sh !== th) continue;

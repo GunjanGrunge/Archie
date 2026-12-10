@@ -1,7 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { layoutDiagram, type Box } from "../src/layout.js";
+import { routeStats } from "../src/route.js";
 import type { Diagram } from "../src/schema.js";
 import { randomFlat, randomNested, worstEndpoint } from "./helpers/random-diagrams.js";
 
@@ -227,5 +230,46 @@ describe("edge endpoints", () => {
       const l = await layoutDiagram(d);
       expectAnchored(d, l, `${d.nodes.length} nodes`);
     }
+  }, 60000);
+});
+
+describe("routing effort", () => {
+  // Wall-clock bounds are generous (slow CI); the work counters are the real guard against regressions.
+  it("routes 120 nodes / 100 edges with bounded search work", async () => {
+    const d = randomFlat(6, 20, 100, 3);
+    const t0 = Date.now();
+    await layoutDiagram(d);
+    expect(Date.now() - t0).toBeLessThan(6000);
+    // every edge is searched at most a few times (first route, faster retry, bounded reroutes)
+    expect(routeStats.searches).toBeLessThanOrEqual(3 * d.edges.length + 60);
+    // an exact search stops after 50 000 expanded states; on average far fewer are needed
+    expect(routeStats.expansions / routeStats.searches).toBeLessThan(50000);
+    expect(routeStats.reroutes).toBeLessThanOrEqual(60 + d.edges.length);
+  }, 30000);
+
+  it("routes 200 nodes / 250 edges in bounded time and work", async () => {
+    const d = randomFlat(10, 20, 250, 3);
+    const t0 = Date.now();
+    const l = await layoutDiagram(d);
+    expect(Date.now() - t0).toBeLessThan(25000);
+    expect(routeStats.expansions / routeStats.searches).toBeLessThan(80000);
+    expect(worstEndpoint(d, l).dist).toBeLessThanOrEqual(2);
+  }, 60000);
+});
+
+describe("determinism", () => {
+  it("gives the same layout in two separate processes", () => {
+    const require = createRequire(import.meta.url);
+    const viteNode = require.resolve("vite-node/vite-node.mjs");
+    const script = fileURLToPath(new URL("./helpers/layout-hash.ts", import.meta.url));
+    const run = () => {
+      const r = spawnSync(process.execPath, [viteNode, script], { encoding: "utf8" });
+      expect(r.status, r.stderr).toBe(0);
+      return JSON.parse(r.stdout.trim().split("\n").pop()!);
+    };
+    const a = run();
+    const b = run();
+    expect(b).toEqual(a);
+    expect(a.fixture).toMatch(/^[0-9a-f]{16}$/);
   }, 60000);
 });

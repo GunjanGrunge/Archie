@@ -9,7 +9,7 @@ import { groupLabelWidth, layoutDiagram, type Box, type Layout } from "../src/la
 import { textWidth } from "../src/text.js";
 import type { IconCatalog } from "../src/icons/catalog.js";
 import { DiagramSchema, type Diagram } from "../src/schema.js";
-import { closeParallels, randomNested, worstEndpoint } from "./helpers/random-diagrams.js";
+import { closeParallels, randomFlat, randomNested, worstEndpoint } from "./helpers/random-diagrams.js";
 
 const emptyCatalog: IconCatalog = { resolve: () => undefined, has: () => false, svg: () => "", list: () => [] };
 
@@ -244,18 +244,42 @@ describe("Azure landing zone layout", () => {
 });
 
 describe("seeded random nested diagrams (30)", () => {
-  it("keep edge ends on node borders and parallel lines of different edges 10 px apart (at most 1 pair each)", async () => {
+  it("keep edge ends on node borders and different edges' parallel lines apart", async () => {
     const counts: number[] = [];
     for (let seed = 1; seed <= 30; seed++) {
       const d = randomNested(seed);
       const l = await layoutDiagram(d);
       const w = worstEndpoint(d, l);
       expect(w.dist, `seed ${seed} ${w.edge}`).toBeLessThanOrEqual(2);
+      // never on top of each other (edges that share a node may share a trunk) ...
+      const touching = closeParallels(l, 4, d);
+      expect(touching, `seed ${seed}`).toEqual([]);
+      // ... and at most one pair per diagram closer than 10 px
       const close = closeParallels(l, 10);
       counts.push(close.length);
       expect(close.length, `seed ${seed}: ${close.join(", ")}`).toBeLessThanOrEqual(1);
     }
     // Recorded in the Task 9 report: total over the 30 diagrams.
-    expect(counts.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(3);
+    expect(counts.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(2);
   }, 60000);
+});
+
+describe("dense seeded diagrams", () => {
+  // 60 nodes in 3 groups with 80 random edges: more long edges cross the 36 px corridors between the groups
+  // than fit at 10 px (3 tracks each), so a few pairs end up between 4 and 10 px; never closer.
+  it("60 nodes / 80 edges: no two edges that share no node closer than 4 px; few closer than 10 px", async () => {
+    const d = randomFlat(3, 20, 80, 3);
+    const l = await layoutDiagram(d);
+    expect(worstEndpoint(d, l).dist).toBeLessThanOrEqual(2);
+    expect(closeParallels(l, 4, d)).toEqual([]);
+    expect(closeParallels(l, 10).length).toBeLessThanOrEqual(6);
+  }, 30000);
+
+  it("120 nodes / 100 edges: no two edges that share no node closer than 4 px; at most 1 pair closer than 10 px", async () => {
+    const d = randomFlat(6, 20, 100, 3);
+    const l = await layoutDiagram(d);
+    expect(worstEndpoint(d, l).dist).toBeLessThanOrEqual(2);
+    expect(closeParallels(l, 4, d)).toEqual([]);
+    expect(closeParallels(l, 10).length).toBeLessThanOrEqual(1);
+  }, 30000);
 });

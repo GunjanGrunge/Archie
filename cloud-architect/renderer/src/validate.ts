@@ -9,6 +9,8 @@ export interface Issue {
 export function validateDiagram(
   input: unknown,
   hasIcon: (id: string) => boolean,
+  /** Optional: the exact catalog id an unknown icon text probably means (an alias or other spelling). */
+  suggestIcon?: (text: string) => string | undefined,
 ): { ok: boolean; issues: Issue[]; diagram?: Diagram } {
   const parsed = DiagramSchema.safeParse(input);
   if (!parsed.success) {
@@ -97,8 +99,13 @@ export function validateDiagram(
   // warning-class: does not affect ok
   for (const n of diagram.nodes) {
     if (!hasIcon(n.icon)) {
+      const hint = suggestIcon?.(n.icon);
       push(
-        { code: "unknown-icon", message: `Unknown icon "${n.icon}" on node "${n.id}"`, ref: n.id },
+        {
+          code: "unknown-icon",
+          message: `Unknown icon "${n.icon}" on node "${n.id}"` + (hint ? `: "${n.icon}" is not a catalog id; did you mean ${hint}?` : ""),
+          ref: n.id,
+        },
         false,
       );
     }

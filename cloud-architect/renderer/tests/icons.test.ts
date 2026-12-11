@@ -453,6 +453,18 @@ describe("ensureIconPacks with concurrent processes", () => {
     expect(existsSync(join(providerDir, "az", ".pack.json"))).toBe(true);
   });
 
+  it("replaces a broken pack folder by moving it aside, leaving no .old or .tmp folders behind", async () => {
+    const cacheDir = tempCache();
+    const broken = join(cacheDir, "azure", "az");
+    mkdirSync(broken, { recursive: true });
+    writeFileSync(join(broken, "stale.svg"), "<svg/>"); // no valid marker: not a complete pack
+    const fetchFn = vi.fn(async () => zipResponse(zipFixturePack("azure", "Azure_Public_Service_Icons_V25")));
+    await ensureIconPacks({ cacheDir, sources: [SRC("azure", "az")], fetchFn: fetchFn as unknown as typeof fetch });
+    expect(readdirSync(join(cacheDir, "azure"))).toEqual(["az"]);
+    expect(existsSync(join(broken, "stale.svg"))).toBe(false);
+    expect(existsSync(join(broken, ".pack.json"))).toBe(true);
+  });
+
   it("two simultaneous installs both succeed, keep one intact pack and leave no temporary folders", async () => {
     const cacheDir = tempCache();
     const zip = zipFixturePack("azure", "Azure_Public_Service_Icons_V25");

@@ -103,6 +103,26 @@ describe("agent files", () => {
     expect(load("network-topology").body).toContain("which only you create");
   });
 
+  it.each(["network-topology", "identity-security", "compute-data"])("%s promises to create its known nodes and passes --prefix to check-fragment", (name) => {
+    const { body } = load(name);
+    expect(body).toMatch(/Create what `knownNodes` promises/);
+    expect(body).toContain(`--prefix ${SPECIALISTS[name].prefix}`);
+    expect(body).toMatch(/exactly that ID|exactly this ID/);
+  });
+
+  it("ops-cost-review knows a wiring pass follows and so does not report missing cross-area edges", () => {
+    expect(load("ops-cost-review").body).toMatch(/do NOT report missing edges between areas as defects/);
+    expect(load("ops-cost-review").body).toMatch(/use case has no component/);
+  });
+
+  it("composer handles a use case that needs a missing node: problem, unservedUseCases, risk, and still wires", () => {
+    const { body } = load("composer");
+    expect(body).toMatch(/do NOT add that node/);
+    expect(body).toContain("no component serves use case X (needs Y)");
+    expect(body).toContain("unservedUseCases");
+    expect(body).toMatch(/still wire everything that does exist/);
+  });
+
   it("composer drives merge, the wiring pass and reports problems as {agent, problem, fix}", () => {
     const { body } = load("composer");
     expect(body).toContain("merge");
@@ -171,9 +191,12 @@ async function mergeAll(fragments: unknown[]) {
   const code = await main(["merge", "--out", out, "--meta", meta, ...fragments.map((f, i) => writeJson(`f${i}.json`, f)), "--cache-dir", cache]);
   return { code, out, text: c.out + c.err };
 }
-async function checkWithSkeleton(fragment: unknown) {
+async function checkWithSkeleton(fragment: unknown, prefix?: string) {
   const c = capture();
-  const code = await main(["check-fragment", writeJson("fragment.json", fragment), "--skeleton", writeJson("skeleton.json", skeleton), "--cache-dir", cache]);
+  const code = await main([
+    "check-fragment", writeJson("fragment.json", fragment), "--skeleton", writeJson("skeleton.json", skeleton),
+    ...(prefix ? ["--prefix", prefix] : []), "--cache-dir", cache,
+  ]);
   return { code, text: c.out + c.err };
 }
 
@@ -187,8 +210,8 @@ describe("worked examples in the prompts", () => {
     for (const key of FRAGMENT_KEYS) expect(Array.isArray(e.fragment[key]), key).toBe(true);
   });
 
-  it.each(examples.map((e, i) => [`${e.agent} #${i}`, e] as const))("%s passes check-fragment against the skeleton example", async (_label, e) => {
-    const r = await checkWithSkeleton(e.fragment);
+  it.each(examples.map((e, i) => [`${e.agent} #${i}`, e] as const))("%s passes check-fragment against the skeleton example with its own --prefix", async (_label, e) => {
+    const r = await checkWithSkeleton(e.fragment, e.agent === "ops-cost-review" ? undefined : SPECIALISTS[e.agent].prefix);
     expect(r.code, r.text).toBe(0);
     expect(r.text).not.toMatch(/^error/m);
   });
@@ -235,6 +258,22 @@ describe("worked examples in the prompts", () => {
     for (const k of skeleton.knownNodes) expect(nodeIds.has(k.id), `known node ${k.id}`).toBe(true);
     // every edge ends at an existing node
     for (const e of d.edges) expect([nodeIds.has(e.from), nodeIds.has(e.to)], e.id).toEqual([true, true]);
+  });
+
+  it("the unserved-use-case wiring example (and the report example) are valid and consistent", async () => {
+    const m = load("composer").body.match(/```json unserved\r?\n([\s\S]*?)```/);
+    expect(m).not.toBeNull();
+    const unserved = JSON.parse(m![1]) as Fragment;
+    expect(unserved.nodes).toEqual([]);
+    expect(unserved.groups).toEqual([]);
+    expect((unserved.risks as string[]).join(" ")).toMatch(/not fully connected/);
+    const r = await mergeAll([...examples.map((e) => e.fragment), unserved]);
+    expect(r.code, r.text).toBe(0);
+    const report = JSON.parse(load("composer").body.match(/```json report\r?\n([\s\S]*?)```/)![1]);
+    expect(report.status).toBe("needs-fixes");
+    expect(Array.isArray(report.unservedUseCases)).toBe(true);
+    expect(Object.keys(report.unservedUseCases[0]).sort()).toEqual(["missing", "useCase"]);
+    for (const p of report.problems) expect(Object.keys(p).sort()).toEqual(["agent", "fix", "problem"]);
   });
 
   it("the wiring example has only edges (plus notes), prefixed wire-, and nothing else", () => {

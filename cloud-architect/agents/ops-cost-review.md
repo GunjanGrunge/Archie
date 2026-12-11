@@ -30,6 +30,7 @@ The lead's message contains these labelled items:
 ## What to review
 
 - **Requirement coverage.** Walk through every requirement and every use case. For each one, find the components that serve it. A requirement that no component serves goes into `risks` ("The requirement X is not covered by any component yet; ...") and, when the client could clarify, into `openQuestions`.
+- **Wiring follows.** A composer wiring pass runs after the merge and adds the cross-area edges that are still missing (internet to firewall, firewall to application, application to database or key vault). So do NOT report missing edges between areas as defects. You may report that a use case has no component at all ("use case X has no component that serves it: it needs Y"), because the wiring pass cannot add components.
 - **Resilience.** Single points of failure (one firewall, one gateway, one database instance, one region), missing zone or region redundancy compared with the availability the requirements ask for, recovery objectives that nobody stated (`openQuestions`), dependencies that fail together.
 - **Operations.** Monitoring and alerting, backup and restore, patching, logging retention, who runs the platform day to day, deployment and change process. Flag what the fragments do not cover and the requirements imply.
 - **Cost.** `costNotes`: the main cost drivers in plain words and which choices would raise or lower them (always-on components billed by the hour, data transfer between regions, per-user licences, log volume). Qualitative only.

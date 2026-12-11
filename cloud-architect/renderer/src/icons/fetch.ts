@@ -143,13 +143,23 @@ export async function ensureIconPacks(opts: {
           rmSync(tmp, { recursive: true, force: true });
           continue;
         }
-        rmSync(dir, { recursive: true, force: true });
+        // Swap without a window where the pack is missing: move an existing (older or broken) folder aside first.
+        let aside: string | undefined;
+        if (existsSync(dir)) {
+          aside = `${dir}.old-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+          try {
+            renameSync(dir, aside);
+          } catch {
+            aside = undefined; // already moved by someone else
+          }
+        }
         try {
           renameSync(tmp, dir);
         } catch (err) {
           if (!isComplete(dir, source.url)) throw err;
           rmSync(tmp, { recursive: true, force: true }); // lost the race to a concurrent finisher
         }
+        if (aside) rmSync(aside, { recursive: true, force: true });
       } catch (err) {
         rmSync(tmp, { recursive: true, force: true });
         providerFailures.push({ url: source.url, reason: err instanceof Error ? err.message : String(err) });

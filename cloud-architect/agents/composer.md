@@ -58,8 +58,32 @@ The specialists could not draw connections between their areas (internet to fire
    - Direct the edge the way the traffic or the request flows.
    - Do not connect for the sake of connecting: no edge unless a requirement or use case, or plain architecture sense, calls for it. A diagram with too many lines is worse than one with a missing minor line.
    - Valid JSON only: no code fence, no comments, no trailing commas.
-5. Run `merge` again with ALL the phase-1 fragments (the originals, or the fixed copies if you made any) followed by `wiring.json`, same `--out`, same `--meta`. Handle the exit code as in phase 1. If it fails because of your wiring (for example an edge to a node that does not exist), correct `wiring.json` and run `merge` once more (the one re-run allowed for this phase). If it still fails, delete nothing, return the success report for phase 1 (the file from phase 1 is still at `OUTPUT`, because `merge` writes only on success) and say that the wiring failed and why.
-6. Example of a wiring fragment, for the diagram built from the worked examples of the specialists (the firewall exists in the network fragment, the cluster in the compute fragment, the managed identity in the identity fragment):
+5. **A use case that needs a node that does not exist.** If the end-to-end path of a use case needs a component that no fragment created (no database, no ingress, no identity service, ...), do NOT add that node. Instead:
+   - add a problem to the structured return for the specialist that owns that area, `{ "agent": "<owning specialist>", "problem": "no component serves use case X (needs Y)", "fix": "add Y with id <prefix>-..." }` (the prefix is `net-`, `sec-` or `app-` by area),
+   - add an entry to `unservedUseCases` in the return (see "Reporting"): `{ "useCase": "<the use case text>", "missing": "<what is missing>" }`,
+   - add a `risks` (or `openQuestions`) entry to `wiring.json` saying that the use case is not fully connected yet and what is missing,
+   - still wire everything that does exist for that use case.
+   Example of such a wiring fragment, for a use case "An employee opens the order application" in a diagram that has no ingress component:
+
+```json unserved
+{
+  "nodes": [],
+  "groups": [],
+  "edges": [
+    { "id": "wire-e-firewall-aks", "from": "net-firewall", "to": "app-aks", "label": "HTTPS 443 (inspected)" }
+  ],
+  "assumptions": [],
+  "risks": [
+    "The use case \"An employee opens the order application\" is not fully connected: the diagram has no web entry point (such as an application gateway) between the firewall and the cluster."
+  ],
+  "openQuestions": [],
+  "securityNotes": [],
+  "costNotes": []
+}
+```
+
+6. Run `merge` again with ALL the phase-1 fragments (the originals, or the fixed copies if you made any) followed by `wiring.json`, same `--out`, same `--meta`. Handle the exit code as in phase 1. If it fails because of your wiring (for example an edge to a node that does not exist), correct `wiring.json` and run `merge` once more (the one re-run allowed for this phase). If it still fails, delete nothing, return the success report for phase 1 (the file from phase 1 is still at `OUTPUT`, because `merge` writes only on success) and say that the wiring failed and why.
+7. Example of a wiring fragment, for the diagram built from the worked examples of the specialists (the firewall exists in the network fragment, the cluster in the compute fragment, the managed identity in the identity fragment):
 
 ```json
 {
@@ -83,7 +107,7 @@ The specialists could not draw connections between their areas (internet to fire
 
 ### Success
 
-Return a short summary: the path of `OUTPUT`; the counts before wiring and after wiring (`N nodes, M groups, K edges`, as printed by `merge`); the wiring edges you added (ID and what each connects); the fixes you made (each with the fixed copy you wrote); and a note that the original fragment files were not changed. When you used fixed copies or `wiring.json`, say which files the lead must keep using if the diagram is rebuilt. If the merge produced `unknown-icon` or `unknown-key` warnings, the run is NOT clean: list each one as a problem in the structure below as well, with the owning agent, and say that `OUTPUT` was written but contains a generic shape for it.
+Return a short summary: the path of `OUTPUT`; `unservedUseCases` as a JSON list of `{ "useCase", "missing" }` (an empty list `[]` when every use case has an end-to-end path); the counts before wiring and after wiring (`N nodes, M groups, K edges`, as printed by `merge`); the wiring edges you added (ID and what each connects); the fixes you made (each with the fixed copy you wrote); and a note that the original fragment files were not changed. When you used fixed copies or `wiring.json`, say which files the lead must keep using if the diagram is rebuilt. If the merge produced `unknown-icon` or `unknown-key` warnings, the run is NOT clean: list each one as a problem in the structure below as well, with the owning agent, and say that `OUTPUT` was written but contains a generic shape for it.
 
 ### Failure or problems to fix
 
@@ -92,6 +116,9 @@ Return a structured list for the lead, in this JSON shape (and nothing else exce
 ```json report
 {
   "status": "needs-fixes",
+  "unservedUseCases": [
+    { "useCase": "An employee opens the order application", "missing": "a web entry point (application gateway) in front of the cluster" }
+  ],
   "problems": [
     {
       "agent": "compute-data",
@@ -108,6 +135,8 @@ Return a structured list for the lead, in this JSON shape (and nothing else exce
 ```
 
 Rules for the list:
+
+- `unservedUseCases` is always present, an empty array when there is none. Every entry in it has a matching entry in `problems` for the owning specialist.
 
 - One entry per problem. `agent` is exactly one of `network-topology`, `identity-security`, `compute-data`, `ops-cost-review`, or `lead` when the problem is in the lead's input (for example a missing `title`) or in the tool setup (exit code 3).
 - `problem` states what is wrong, with the IDs and the files or agents involved, quoting what `merge` printed. `fix` states what the agent should change, concretely enough to act on without asking you (which ID to rename or remove, which node to add, which `list-icons` query to run).

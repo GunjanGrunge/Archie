@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeAll, afterAll } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { main } from "../src/cli.js";
@@ -325,6 +325,29 @@ describe("merge", () => {
     expect(readdirSync(dirname(r.out))).toEqual(["diagram.json"]);
   });
 
+  it("a failed write leaves the previous output file intact (the temp file is the only thing written first)", async () => {
+    const out = join(base, `${n++} atomic`, "diagram.json");
+    mkdirSync(dirname(out), { recursive: true });
+    writeFileSync(out, "OLD CONTENT");
+    // Occupy the temp name with a folder so writing the temp file fails before anything touches `out`.
+    mkdirSync(`${out}.tmp-${process.pid}`);
+    capture();
+    const meta = write("meta.json", META);
+    const f = write("f.json", frag({ nodes: [node("a")] }));
+    await expect(main(["merge", "--out", out, "--meta", meta, f, "--cache-dir", cache])).rejects.toThrow();
+    expect(readFileSync(out, "utf8")).toBe("OLD CONTENT");
+  });
+
+  it("removes its temp file when the final rename fails", async () => {
+    const out = join(base, `${n++} atomic2`, "diagram.json");
+    mkdirSync(out, { recursive: true }); // a folder where the file should go: the rename cannot succeed
+    capture();
+    const meta = write("meta.json", META);
+    const f = write("f.json", frag({ nodes: [node("a")] }));
+    await expect(main(["merge", "--out", out, "--meta", meta, f, "--cache-dir", cache])).rejects.toThrow();
+    expect(readdirSync(dirname(out))).toEqual(["diagram.json"]);
+  });
+
   it("produces a file that `validate` accepts", async () => {
     const r = await merge([frag({ nodes: [node("a"), node("b")], edges: [{ id: "e", from: "a", to: "b" }] })]);
     expect(r.code, r.text).toBe(0);
@@ -433,10 +456,97 @@ describe("check-fragment", () => {
     expect(c.err).toMatch(/nope\.json/);
   });
 
-  it("is read-only: writes nothing next to the fragment", async () => {
+  it("is read-only: the fragment file and its folder are unchanged after a run", async () => {
     const f = write("fragment.json", good());
+    const sk = write("skeleton.json", SKELETON);
+    const before = { text: readFileSync(f, "utf8"), mtime: statSync(f).mtimeMs, skMtime: statSync(sk).mtimeMs, dir: readdirSync(dirname(f)) };
     capture();
-    await main(["check-fragment", f, "--cache-dir", cache]);
-    expect(readdirSync(dirname(f))).toEqual(["fragment.json"]);
+    expect(await main(["check-fragment", f, "--skeleton", sk, "--prefix", "app-", "--cache-dir", cache])).toBeGreaterThanOrEqual(0);
+    expect(readFileSync(f, "utf8")).toBe(before.text);
+    expect(statSync(f).mtimeMs).toBe(before.mtime);
+    expect(statSync(sk).mtimeMs).toBe(before.skMtime);
+    expect(readdirSync(dirname(f))).toEqual(before.dir);
+  });
+
+  it("with --prefix: every known node with that prefix must exist, other prefixes are foreign, skeleton groups are fine", async () => {
+    const sk = { ...SKELETON, knownNodes: [{ id: "app-promised", label: "P" }, { id: "net-internet", label: "I" }, { id: "app-also", label: "A" }] };
+    const f = good();
+    f.nodes.push(node("sec-intruder", "azure.firewall", { note: "Belongs to another agent." }));
+    f.edges.push({ id: "net-e-wrong", from: "app-a", to: "app-b", label: "x" });
+    const c = capture();
+    const code = await main(["check-fragment", write("f.json", f), "--skeleton", write("s.json", sk), "--prefix", "app-", "--cache-dir", cache]);
+    vi.restoreAllMocks();
+    expect(code).toBe(1);
+    expect(c.out).toMatch(/error missing-known-node app-promised/);
+    expect(c.out).toMatch(/error missing-known-node app-also/);
+    expect(c.out).not.toMatch(/missing-known-node net-internet/);
+    expect(c.out).toMatch(/error foreign-prefix sec-intruder/);
+    expect(c.out).toMatch(/error foreign-prefix net-e-wrong/);
+    expect(c.out).not.toMatch(/foreign-prefix sub-app/); // a copied skeleton group
+  });
+
+  it("with --prefix other than net-, a group that is not in the skeleton is an error; for net- a warning with the allowed-only wording", async () => {
+    const f = good();
+    f.groups.push({ id: "app-snet", label: "Subnet", provider: "azure", kind: "subnet", children: [] });
+    expect((await check(f, true, ["--prefix", "app-"])).text).toMatch(/error new-group app-snet/);
+    const net = await check(f, true, ["--prefix", "net-"]);
+    expect(net.text).toMatch(/warning new-group app-snet .*allowed only for network-topology/);
+  });
+
+  it("rejects a malformed --prefix as a usage error", async () => {
+    const c = capture();
+    expect(await main(["check-fragment", write("f.json", good()), "--prefix", "App", "--cache-dir", cache])).toBe(2);
+    expect(c.err).toMatch(/--prefix/);
+  });
+
+  it("flags edges without a label, self-loops and non-string entries in the text arrays", async () => {
+    const f = good();
+    f.edges.push({ id: "app-e-nolabel", from: "app-a", to: "app-b" }, { id: "app-e-self", from: "app-a", to: "app-a", label: "x" });
+    f.assumptions.push(42, ["nested"]);
+    const r = await check(f);
+    expect(r.code).toBe(1);
+    expect(r.text).toMatch(/error missing-edge-label app-e-nolabel/);
+    expect(r.text).toMatch(/error self-loop app-e-self/);
+    expect(r.text).toMatch(/error bad-text-entry assumptions\[0\]/);
+    expect(r.text).toMatch(/error bad-text-entry assumptions\[1\]/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+describe("exact icon ids (aliases are not accepted as ids)", () => {
+  const spellings: [string, string][] = [
+    ["SQL", "generic.database"],
+    ["Storage", "generic.storage"],
+    ["AKS", "azure.kubernetes-service"],
+    ["Azure.Firewall", "azure.firewall"],
+  ];
+
+  it.each(spellings)("validate and merge warn about %s with a did-you-mean, check-fragment errors, merge leaves the text untouched", async (icon, exact) => {
+    const diagram = { schemaVersion: 1, ...META, nodes: [node("a", icon)], groups: [], edges: [], assumptions: [], risks: [], openQuestions: [], securityNotes: [], costNotes: [] };
+    let c = capture();
+    expect(await main(["validate", write("d.json", diagram), "--cache-dir", cache])).toBe(0);
+    expect(c.out).toContain("warning unknown-icon a");
+    expect(c.out).toContain(`did you mean ${exact}?`);
+    vi.restoreAllMocks();
+    const r = await merge([frag({ nodes: [node("a", icon)] })]);
+    expect(r.code, r.text).toBe(0);
+    expect(r.text).toContain("warning unknown-icon a");
+    expect(r.text).toContain(`did you mean ${exact}?`);
+    expect(JSON.parse(readFileSync(r.out, "utf8")).nodes[0].icon).toBe(icon);
+    c = capture();
+    const code = await main(["check-fragment", write("f.json", frag({ nodes: [node("a", icon, { note: "A note." })] })), "--cache-dir", cache]);
+    expect(code).toBe(1);
+    expect(c.out).toMatch(/error unknown-icon a/);
+  });
+
+  it("render still draws an alias, lists it in a one-line warning and does not call it missing", async () => {
+    const diagram = { schemaVersion: 1, ...META, nodes: [node("a", "SQL"), node("b", "azure.firewall")], groups: [], edges: [{ id: "e", from: "a", to: "b" }], assumptions: [], risks: [], openQuestions: [], securityNotes: [], costNotes: [] };
+    const out = join(base, `${n++} render out`);
+    const c = capture();
+    expect(await main(["render", write("d.json", diagram), "--out", out, "--formats", "png", "--cache-dir", cache])).toBe(0);
+    expect(c.err).toContain("Warning: icon aliases used (prefer exact ids): SQL");
+    expect(c.out).not.toMatch(/Missing icons/);
+    expect(readdirSync(out)).toHaveLength(1);
   });
 });

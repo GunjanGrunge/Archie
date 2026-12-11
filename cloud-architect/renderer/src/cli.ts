@@ -96,6 +96,10 @@ function readJson(path: string, what = "diagram"): { value: unknown } | { error:
 const severity = (i: Issue) => (i.code === "unknown-icon" ? "warning" : "error");
 const issueLine = (i: Issue) => `${severity(i)} ${i.code} ${i.ref ?? "-"} ${i.message}`;
 
+/** Diagrams carry exact catalog ids: an alias or other spelling is not accepted, but is suggested. */
+const strictIcons = (catalog: IconCatalog) =>
+  [(id: string) => catalog.has(id), (text: string) => catalog.resolve(text)?.id] as const;
+
 function hasInstalledPacks(catalog: IconCatalog): boolean {
   return (["azure", "aws", "gcp"] as const).some((p) => catalog.list(p).length > 0);
 }
@@ -155,7 +159,7 @@ async function validate(args: string[]): Promise<number> {
   const cacheDir = resolve(options.get("cache-dir") ?? defaultCacheDir());
   const catalog = buildCatalog(cacheDir, defaultAliasesPath());
   const checkIcons = hasInstalledPacks(catalog);
-  const result = validateDiagram(input.value, checkIcons ? (id) => catalog.resolve(id) !== undefined : () => true);
+  const result = validateDiagram(input.value, checkIcons ? strictIcons(catalog)[0] : () => true, strictIcons(catalog)[1]);
   for (const issue of result.issues) console.log(issueLine(issue));
   if (!checkIcons) {
     console.warn(`Note: no icon packs are installed in "${cacheDir}", so icon IDs were not checked. Run \`cloud-architect setup-icons\` once.`);
@@ -207,7 +211,7 @@ async function render(args: string[]): Promise<number> {
   }
   const catalog = buildCatalog(cacheDir, defaultAliasesPath());
 
-  const result = validateDiagram(input.value, (id) => catalog.resolve(id) !== undefined);
+  const result = validateDiagram(input.value, ...strictIcons(catalog));
   if (!result.ok || !result.diagram) {
     for (const issue of result.issues.filter((i) => severity(i) === "error")) console.error(issueLine(issue));
     console.error("Nothing was rendered: fix the errors above and run render again.");
@@ -222,6 +226,7 @@ async function render(args: string[]): Promise<number> {
   const plain = wantsPlain ? renderSvg(d, layout, catalog) : undefined;
   const numbered = wantsNumbered ? renderSvg(d, layout, catalog, { showNumbers: true }) : undefined;
   const missing = (plain ?? numbered)!.missingIcons;
+  const aliased = (plain ?? numbered)!.aliasedIcons;
 
   const files: [Format, Buffer | string][] = [];
   for (const f of formats) {
@@ -239,6 +244,7 @@ async function render(args: string[]): Promise<number> {
     writeFileSync(path, data);
     console.log(`  ${path}`);
   }
+  if (aliased.length) console.warn(`Warning: icon aliases used (prefer exact ids): ${aliased.join(", ")}`);
   if (missing.length) {
     console.log(`Missing icons (drawn as a generic shape): ${missing.join(", ")}`);
     console.log("Use `cloud-architect validate` to see which nodes use them.");
@@ -472,7 +478,7 @@ async function merge(args: string[]): Promise<number> {
   const prepared = await prepareCatalog(resolve(options.get("cache-dir") ?? defaultCacheDir()));
   if (typeof prepared === "number") return prepared;
   const catalog = prepared;
-  const result = validateDiagram(diagram, (id) => catalog.resolve(id) !== undefined);
+  const result = validateDiagram(diagram, ...strictIcons(catalog));
   for (const issue of result.issues) console.log(issueLine(issue));
   const errors = result.issues.filter((i) => severity(i) === "error").length;
   const warnings = result.issues.length - errors;
@@ -528,8 +534,10 @@ function readSkeleton(path: string): SkeletonInfo | { error: string } {
 }
 
 async function checkFragment(args: string[]): Promise<number> {
-  const { positional, options } = parseArgs(args, ["skeleton", "cache-dir"]);
+  const { positional, options } = parseArgs(args, ["skeleton", "cache-dir", "prefix"]);
   if (positional.length !== 1) throw new UsageError("expected exactly one fragment file");
+  const prefix = options.get("prefix");
+  if (prefix !== undefined && !/^[a-z0-9]+-$/.test(prefix)) throw new UsageError(`--prefix must be a lowercase id prefix ending in "-", such as net-, sec- or app-`, true);
   const input = readJson(positional[0], "fragment");
   if ("error" in input) {
     console.error(input.error);
@@ -586,8 +594,15 @@ async function checkFragment(args: string[]): Promise<number> {
     }
     if (!Array.isArray(g.children) || !g.children.every(str)) add("error", "schema", String(g.id ?? "-"), `Group "${String(g.id ?? "?")}" needs "children" as an array of ids`);
   }
+  for (const key of LIST_KEYS) {
+    arr(key).forEach((v, i) => {
+      if (typeof v !== "string") add("error", "bad-text-entry", `${key}[${i}]`, `${key}[${i}] must be a plain sentence (a string), not ${Array.isArray(v) ? "an array" : typeof v}`);
+    });
+  }
   for (const e of edges) {
     for (const k of ["id", "from", "to"]) if (!str(e[k]) || e[k] === "") add("error", "schema", String(e.id ?? "-"), `Edge "${String(e.id ?? "?")}" needs a non-empty string "${k}"`);
+    if (str(e.from) && e.from !== "" && e.from === e.to) add("error", "self-loop", String(e.id ?? "-"), `Edge "${String(e.id ?? "?")}" connects "${e.from}" to itself`);
+    if (!str(e.label) || e.label.trim() === "") add("error", "missing-edge-label", String(e.id ?? "-"), `Edge "${String(e.id ?? "?")}" needs a label with the protocol or purpose`);
     if (e.style !== undefined && e.style !== "dashed" && e.style !== "solid") add("error", "schema", String(e.id ?? "-"), `Edge "${String(e.id ?? "?")}" has style "${String(e.style)}"; use "dashed" or leave it out`);
   }
 
@@ -635,8 +650,28 @@ async function checkFragment(args: string[]): Promise<number> {
           if (sg[k] !== g[k]) add("error", "skeleton-mismatch", String(g.id), `Group "${String(g.id)}" must copy the skeleton exactly: ${k} is "${String(g[k])}" but the skeleton has "${String(sg[k])}"`);
         }
       } else if (str(g.id)) {
-        add("warning", "new-group", g.id, `Group "${g.id}" is not in the skeleton; only groups below skeleton level (such as subnets) may be added`);
+        add(
+          prefix !== undefined && prefix !== "net-" ? "error" : "warning",
+          "new-group",
+          g.id,
+          `Group "${g.id}" is not in the skeleton; new groups are allowed only for network-topology (subnets and similar details below skeleton level)`,
+        );
       }
+    }
+  }
+  if (prefix !== undefined) {
+    for (const k of skeleton?.knownNodes ?? []) {
+      if (k.startsWith(prefix) && !nodeIds.has(k)) {
+        add("error", "missing-known-node", k, `The skeleton promises node "${k}" (your prefix ${prefix}); create it with exactly this id, or with a note and an openQuestions entry if you cannot serve it`);
+      }
+    }
+    const own = (id: string) => id.startsWith(prefix) || skeleton?.groups.has(id) === true;
+    for (const item of [...nodes, ...edges, ...groups]) {
+      const id = item.id;
+      if (!str(id) || id === "") continue;
+      const isGroup = groups.includes(item);
+      if (isGroup && !skeleton) continue; // without a skeleton, shared groups cannot be told apart
+      if (!own(id)) add("error", "foreign-prefix", id, `Id "${id}" does not start with your prefix ${prefix} and is not a skeleton group`);
     }
   }
 
@@ -674,7 +709,7 @@ const commands: Record<string, Command> = {
   },
   "check-fragment": {
     summary: "Check one specialist fragment (shape, ids, icons, references) before merging",
-    usage: "check-fragment <fragment.json> [--skeleton <skeleton.json>] [--cache-dir <dir>]",
+    usage: "check-fragment <fragment.json> [--skeleton <skeleton.json>] [--prefix <net-|sec-|app->] [--cache-dir <dir>]",
     run: checkFragment,
   },
   "setup-icons": {

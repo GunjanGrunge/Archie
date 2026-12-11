@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, readdirSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -171,19 +171,21 @@ describe("launcher first-run setup", () => {
     expect(calls(log)).toEqual(["run build"]);
   });
 
-  it.runIf(posix)("repairs a node_modules without the marker: removes it and installs again", () => {
+  it.runIf(posix)("installs over a node_modules without the marker (does not delete it first) and writes the marker", () => {
     const root = fakeRenderer();
     mkdirSync(join(root, "node_modules"));
-    writeFileSync(join(root, "node_modules", "half-installed.txt"), "x");
+    writeFileSync(join(root, "node_modules", "working-dep.txt"), "x");
     const { env, log } = fakeNpm();
     expect(run(root, ["x"], env).status).toBe(0);
     expect(calls(log)).toEqual(["install", "run build"]);
-    expect(existsSync(join(root, "node_modules", "half-installed.txt"))).toBe(false);
+    expect(existsSync(join(root, "node_modules", "working-dep.txt"))).toBe(true); // the fake npm does not wipe; the launcher did not either
     expect(existsSync(join(root, "node_modules", ".install-ok"))).toBe(true);
   });
 
-  it.runIf(posix)("removes node_modules after a failed install so the next run installs again, exit 4", () => {
+  it.runIf(posix)("removes a markerless node_modules only when the install fails, so the next run installs again, exit 4", () => {
     const root = fakeRenderer();
+    mkdirSync(join(root, "node_modules"));
+    writeFileSync(join(root, "node_modules", "old.txt"), "x");
     const failing = fakeNpm({ failInstall: true });
     const r = run(root, ["x"], failing.env);
     expect(r.status).toBe(4);
@@ -227,6 +229,17 @@ describe("launcher first-run setup", () => {
     expect(run(root, ["x"], env).status).toBe(0);
     expect(calls(log)).toEqual(["install", "run build"]);
   });
+
+  it.runIf(posix)("two waiters finding the same stale lock take over safely and npm still runs once", async () => {
+    const root = fakeRenderer();
+    mkdirSync(join(root, ".first-run.lock"));
+    writeFileSync(join(root, ".first-run.lock", "owner.json"), JSON.stringify({ pid: 2 ** 22 - 3, time: Date.now() }));
+    const { env, log } = fakeNpm({ slow: true });
+    const [a, b] = await Promise.all([runAsync(root, ["one"], env), runAsync(root, ["two"], env)]);
+    expect([a.status, b.status]).toEqual([0, 0]);
+    expect(calls(log)).toEqual(["install", "run build"]);
+    expect(readdirSync(root).filter((f) => f.startsWith(".first-run.lock"))).toEqual([]);
+  }, 30_000);
 
   it.runIf(posix)("two concurrent first runs set up once: the second waits and then uses the result", async () => {
     const root = fakeRenderer();

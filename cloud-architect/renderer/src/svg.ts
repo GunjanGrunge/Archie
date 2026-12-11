@@ -20,6 +20,8 @@ import { ellipsize, textWidth, wrapText } from "./text.js";
 export interface RenderResult {
   svg: string;
   missingIcons: string[];
+  /** Icon texts that are not exact catalog ids but were drawn through an alias (prefer exact ids). */
+  aliasedIcons: string[];
 }
 
 const FONT = "Segoe UI, Helvetica, Arial, sans-serif";
@@ -206,6 +208,7 @@ export function renderSvg(
   opts: { showNumbers?: boolean } = {},
 ): RenderResult {
   const missing: string[] = [];
+  const aliased: string[] = [];
   const parts: string[] = [];
   let iconIndex = 0;
 
@@ -317,6 +320,7 @@ export function renderSvg(
     const ix = b.x + (b.w - ICON_SIZE) / 2;
     const iy = b.y + NODE_ICON_TOP;
     let icon = "";
+    if (entry && n.icon !== entry.id && !aliased.includes(n.icon)) aliased.push(n.icon);
     if (entry && catalog.has(entry.id)) icon = embedIcon(catalog.svg(entry.id), `i${iconIndex++}-`, ix, iy, ICON_SIZE);
     if (!icon) {
       if (!missing.includes(n.icon)) missing.push(n.icon);
@@ -360,5 +364,5 @@ export function renderSvg(
     `<rect width="${num(width)}" height="${num(height)}" fill="#ffffff"/>` +
     parts.join("") +
     `</svg>`;
-  return { svg, missingIcons: missing };
+  return { svg, missingIcons: missing, aliasedIcons: aliased };
 }

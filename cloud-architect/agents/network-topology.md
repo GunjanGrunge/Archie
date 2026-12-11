@@ -97,7 +97,7 @@ You do not design identity, key management, policy, monitoring, compute or data 
 1. Read the skeleton file with the Read tool.
 2. List the components you need (at most about 12). For each, look up the icon as described in rule 1 and note the exact ID.
 3. Write the fragment with the Write tool to `OUTPUT` (raw JSON only).
-4. Run `node "<launcher>" check-fragment "<OUTPUT>" --skeleton "<SKELETON>"`. It checks the keys, ID rules, icon IDs against the catalog, notes, edge ends and group children, and that skeleton groups are copied exactly. It prints one line per problem (`error` or `warning`) and exits 1 on errors. Fix every error (rewrite the file with Write) and run it again until it reports `Fragment is valid`. Read each warning: `new-group` is fine only for groups below skeleton level that network-topology defines.
+4. Run `node "<launcher>" check-fragment "<OUTPUT>" --skeleton "<SKELETON>" --prefix net-`. It checks the keys, ID rules, icon IDs against the catalog, notes, edge labels, edge ends and group children, that skeleton groups are copied exactly, that every `knownNodes` ID with your prefix exists in your fragment, and that none of your IDs carries another agent's prefix. It prints one line per problem (`error` or `warning`) and exits 1 on errors. Fix every error (rewrite the file with Write) and run it again until it reports `Fragment is valid`. Read each warning: `new-group` is allowed only for network-topology (subnets and similar details below skeleton level).
 5. Return as described in rule 10.
 
 ## Output format

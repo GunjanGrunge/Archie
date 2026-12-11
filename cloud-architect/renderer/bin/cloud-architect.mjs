@@ -3,7 +3,7 @@
 // On first run it installs the dependencies and builds the renderer, then forwards its arguments
 // to the CLI (dist/cli.js). Exit codes are the CLI's, plus 4 when the first-run setup fails.
 // The notice and npm's output go to stderr, so stdout carries only the command's own output.
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -56,8 +56,8 @@ function npm(args) {
 
 function setup() {
   if (needsInstall()) {
-    // A node_modules without the marker is the leftover of an interrupted or failed install: start clean.
-    rmSync(modulesPath, { recursive: true, force: true });
+    // A node_modules without the marker may be a working install from before the marker existed, or the
+    // leftover of an interrupted one: install over it, and remove it only if the install fails.
     const failure = npm(existsSync(join(root, "package-lock.json")) ? ["ci"] : ["install"]);
     if (failure) {
       rmSync(modulesPath, { recursive: true, force: true }); // so the next run installs again
@@ -97,6 +97,14 @@ function lockIsStale() {
   }
 }
 
+function lockOwnedByMe() {
+  try {
+    return JSON.parse(readFileSync(join(lockPath, "owner.json"), "utf8")).pid === process.pid;
+  } catch {
+    return false;
+  }
+}
+
 /** Takes the first-run lock; waits for another process that holds a fresh one. Returns false after the wait limit. */
 async function acquireLock() {
   const deadline = Date.now() + LOCK_WAIT_MS;
@@ -109,7 +117,15 @@ async function acquireLock() {
       if (err.code !== "EEXIST") return false; // cannot lock (read-only folder?): go on without
     }
     if (lockIsStale()) {
-      rmSync(lockPath, { recursive: true, force: true });
+      // Never delete the live lock path itself: another waiter may have replaced the stale lock with its own
+      // fresh one in the meantime. Rename the lock aside (atomic, only one waiter wins) and delete that.
+      const aside = `${lockPath}.stale-${process.pid}-${Date.now()}`;
+      try {
+        renameSync(lockPath, aside);
+        rmSync(aside, { recursive: true, force: true });
+      } catch {
+        // someone else got there first
+      }
       continue;
     }
     if (Date.now() > deadline) return false;
@@ -125,7 +141,7 @@ if (needsInstall() || needsBuild()) {
     // Another process may have finished the setup while we waited.
     if (needsInstall() || needsBuild()) failure = setup();
   } finally {
-    if (locked) rmSync(lockPath, { recursive: true, force: true });
+    if (locked && lockOwnedByMe()) rmSync(lockPath, { recursive: true, force: true });
   }
   if (failure) {
     console.error(failure);

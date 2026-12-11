@@ -71,6 +71,7 @@ const REROUTE_PER_CONFLICT = 3; // reroute budget: attempts per conflict left af
 const REROUTE_MAX = 60; // ... and at most this many in all
 const FLOOR_ATTEMPTS = 4; // rounds of last-resort reroutes for lines that still touch
 const CANVAS_CLEAR = 8; // nudged lines stay this far inside the canvas
+const STRAIGHT_BORDER_CLEAR = 10; // a line moved by the straighten pass stays this far from group borders
 const EXACT_LIMIT = 50000; // states an exact search may expand before the faster search takes over
 const FAST_WEIGHT = 1.3;
 const WINDOW_MARGIN = 160; // first search window around a route's two nodes, in pixels ...
@@ -205,6 +206,8 @@ interface RouteRec {
   fromBox: Rect;
   toBox: Rect;
   pts: Pt[];
+  /** The grid route the edge occupies in the search tables (before nudging); none for a fallback route. */
+  grid?: Pt[];
 }
 
 /**
@@ -578,6 +581,7 @@ export function routeEdges(input: RouteInput): Record<string, Pt[]> {
     const pts = s !== t ? search(r.id, s, t, avoid) : undefined;
     if (!pts && avoid) return false;
     r.pts = pts ?? fallback(nodeList[s], nodeList[t]);
+    r.grid = pts ? pts.map((p) => ({ ...p })) : undefined;
     return true;
   };
   recs.forEach((_, ri) => route(ri));
@@ -586,20 +590,23 @@ export function routeEdges(input: RouteInput): Record<string, Pt[]> {
   const reroute = (ri: number, avoid: Avoid): boolean => {
     routeStats.reroutes++;
     const r = recs[ri];
-    const oldPts = r.pts;
+    const oldPts = r.pts,
+      oldGrid = r.grid;
     const oldUsed = release(r.id);
     if (!routeTestHooks.failReroutes && route(ri, avoid)) return true;
     r.pts = oldPts;
+    r.grid = oldGrid;
     acquire(r.id, oldUsed);
     routeStats.failedReroutes++;
     return false;
   };
-  const snapshot = () => ({ pts: recs.map((r) => r.pts), used: recs.map((r) => usedBy.get(r.id) ?? []) });
+  const snapshot = () => ({ pts: recs.map((r) => r.pts), grid: recs.map((r) => r.grid), used: recs.map((r) => usedBy.get(r.id) ?? []) });
   const restore = (snap: ReturnType<typeof snapshot>) => {
     recs.forEach((r, i) => {
       release(r.id);
       r.pts = snap.pts[i];
-      acquire(r.id, snap.used[i]);
+      r.grid = snap.grid[i];
+      if (r.grid) acquire(r.id, snap.used[i]);
     });
   };
 
@@ -646,7 +653,13 @@ export function routeEdges(input: RouteInput): Record<string, Pt[]> {
     for (const c of conflicts.slice(0, REROUTE_MAX)) {
       const tryOne = (victim: number, others: Pt[][]) => {
         const avoid: Avoid = { links: new Set(), hard: true };
-        for (const seg of others) linksNear(seg, FLOOR_SEP + 1, avoid.links);
+        // the touching stretch, lengthened by END_GAP at both ends: lines that only meet end to end also count
+        for (const [a, b] of others) {
+          const h = a.y === b.y;
+          const lo = h ? Math.min(a.x, b.x) - END_GAP : Math.min(a.y, b.y) - END_GAP;
+          const hi = h ? Math.max(a.x, b.x) + END_GAP : Math.max(a.y, b.y) + END_GAP;
+          linksNear(h ? [{ x: lo, y: a.y }, { x: hi, y: a.y }] : [{ x: a.x, y: lo }, { x: a.x, y: hi }], FLOOR_SEP + 1, avoid.links);
+        }
         return reroute(victim, avoid);
       };
       if (attempt % 2 === 0) tryOne(c.late, c.earlySegs) || tryOne(c.early[0], c.lateSegs);
@@ -665,9 +678,28 @@ export function routeEdges(input: RouteInput): Record<string, Pt[]> {
   return out;
 
   /** Debug invariant: the occupancy tables equal the sum of the grid links of the routes in place. */
+  /**
+   * Debug invariant, recounted independently of the bookkeeping: rasterise the grid route of every edge in
+   * place onto grid links and compare with the occupancy table; every edge with a grid route must also hold
+   * its occupancy record.
+   */
   function checkUsage(): boolean {
     const u = [new Int32Array(NP), new Int32Array(NP)];
-    for (const used of usedBy.values()) for (const x of used) u[x.axis][x.link]++;
+    for (const r of recs) {
+      if (!r.grid) continue;
+      if (!usedBy.has(r.id)) return false;
+      for (let k = 0; k + 1 < r.grid.length; k++) {
+        const a = r.grid[k],
+          b = r.grid[k + 1];
+        const ai = xIndex.get(a.x),
+          aj = yIndex.get(a.y),
+          bi = xIndex.get(b.x),
+          bj = yIndex.get(b.y);
+        if (ai === undefined || aj === undefined || bi === undefined || bj === undefined) return false;
+        if (aj === bj) for (let i = Math.min(ai, bi); i < Math.max(ai, bi); i++) u[0][i + aj * NX]++;
+        else for (let j = Math.min(aj, bj); j < Math.max(aj, bj); j++) u[1][ai + j * NX]++;
+      }
+    }
     for (let axis = 0; axis < 2; axis++) for (let i = 0; i < NP; i++) if (u[axis][i] !== usage[axis][i]) return false;
     return true;
   }
@@ -1045,7 +1077,11 @@ function segBlocked(a: Pt, b: Pt, env: Env, ends: Rect[]): boolean {
     box.x < r.x + r.w + pad && r.x - pad < box.x + box.w && box.y < r.y + r.h + pad && r.y - pad < box.y + box.h;
   for (const n of env.nodes) {
     if (ends.includes(n)) {
-      if (hits({ x: n.x + 0.5, y: n.y + 0.5, w: n.w - 1, h: n.h - 1 }, 0)) return true;
+      // An edge may touch its own node only at the port point (a perpendicular stub); any length inside the
+      // node or along its outline is blocked.
+      const ox = Math.min(box.x + box.w, n.x + n.w) - Math.max(box.x, n.x);
+      const oy = Math.min(box.y + box.h, n.y + n.h) - Math.max(box.y, n.y);
+      if (ox >= 0 && oy >= 0 && ox + oy > 0) return true;
     } else if (hits(n, NODE_CLEAR)) return true;
   }
   if (env.blocked.some((r) => hits(r, 0))) return true;
@@ -1119,6 +1155,12 @@ function straighten(recs: RouteRec[], env: Env, sepFor: (a: Seg, b: Seg) => numb
           const same = (a: Seg) => old.some((o) => o.horizontal === a.horizontal && o.c === a.c && o.lo === a.lo && o.hi === a.hi);
           for (const m of mine) {
             if (same(m)) continue;
+            // a straightened line keeps a full lane's distance from group borders, not just the minimum
+            const [ax, ay, bx, by] = m.horizontal ? [m.lo, m.c, m.hi, m.c] : [m.c, m.lo, m.c, m.hi];
+            if (env.groups.some((g) => alongBorder(ax, ay, bx, by, g, STRAIGHT_BORDER_CLEAR))) {
+              ok = false;
+              break;
+            }
             for (let b = Math.floor((m.c - PORT_SEP) / BUCKET); b <= Math.floor((m.c + PORT_SEP) / BUCKET) && ok; b++)
               for (const o of index.get(key(m.horizontal, b)) ?? []) {
                 if (o.ri === ri || !near(m, o)) continue;

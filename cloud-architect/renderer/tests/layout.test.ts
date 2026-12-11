@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { layoutDiagram, type Box } from "../src/layout.js";
 import { routeStats, routeTestHooks } from "../src/route.js";
 import type { Diagram } from "../src/schema.js";
-import { closeParallels, outOfBounds, randomFlat, randomGrouped, randomNested, worstEndpoint } from "./helpers/random-diagrams.js";
+import { closeParallels, outOfBounds, randomFlat, randomGrouped, randomNested, reviewerNested, sidewaysEnds, worstEndpoint } from "./helpers/random-diagrams.js";
 
 const nested = JSON.parse(
   readFileSync(fileURLToPath(new URL("./fixtures/nested.json", import.meta.url)), "utf8"),
@@ -233,11 +233,16 @@ describe("edge endpoints", () => {
   }, 60000);
 });
 
+// The 200- and 300-node runs take about 25 s together: run them with STRESS=1 (npm test stays fast).
+const STRESS = Boolean(process.env.STRESS);
+
 describe("routing at scale", () => {
   // Wall-clock bounds are generous (slow CI). The checks that matter: the 4 px floor between edges that share
-  // no node, every point inside the canvas, edge ends on their nodes, and consistent grid bookkeeping.
+  // no node, every point inside the canvas, edge ends on their nodes and perpendicular to their sides, and
+  // consistent grid bookkeeping.
   const expectSound = (d: Diagram, l: Awaited<ReturnType<typeof layoutDiagram>>) => {
     expect(worstEndpoint(d, l).dist).toBeLessThanOrEqual(2);
+    expect(sidewaysEnds(d, l)).toEqual([]);
     expect(outOfBounds(l)).toEqual({ count: 0, worst: 0 });
     expect(closeParallels(l, 4, d)).toEqual([]);
     expect(routeStats.floorViolations).toBe(0);
@@ -255,7 +260,19 @@ describe("routing at scale", () => {
     expect(routeStats.reroutes).toBeLessThanOrEqual(60 + 2 * 60);
   }, 30000);
 
-  it("200 nodes / 250 edges (seed 3): sound, including e112/e210 that ran on one line", async () => {
+  it("60 nodes / 80 edges (seed 3): sound, no floor violation left (e47 ended 8 px before e29 on its line)", async () => {
+    const d = randomGrouped(3, 20, 80, 3);
+    const l = await layoutDiagram(d);
+    expectSound(d, l);
+  }, 30000);
+
+  it("40 nodes / 60 edges (seed 3): sound (e46 used to leave its node sideways)", async () => {
+    const d = randomGrouped(2, 20, 60, 3);
+    const l = await layoutDiagram(d);
+    expectSound(d, l);
+  }, 30000);
+
+  it.skipIf(!STRESS)("200 nodes / 250 edges (seed 3): sound, including e112/e210 that ran on one line", async () => {
     const d = randomGrouped(10, 20, 250, 3);
     const t0 = Date.now();
     const l = await layoutDiagram(d);
@@ -263,7 +280,7 @@ describe("routing at scale", () => {
     expectSound(d, l);
   }, 60000);
 
-  it("300 nodes / 400 edges (seed 3): sound", async () => {
+  it.skipIf(!STRESS)("300 nodes / 400 edges (seed 3): sound", async () => {
     const d = randomGrouped(15, 20, 400, 3);
     const t0 = Date.now();
     const l = await layoutDiagram(d);
@@ -272,6 +289,8 @@ describe("routing at scale", () => {
   }, 120000);
 
   it("keeps the old route and its grid occupancy when a reroute fails", async () => {
+    // usageConsistent recounts occupancy from the grid routes in place, so it fails if a failed reroute does
+    // not take the old route's occupancy back.
     routeTestHooks.failReroutes = true;
     try {
       const d = randomGrouped(3, 20, 80, 3); // dense: many conflicts, so many reroutes are attempted
@@ -284,6 +303,19 @@ describe("routing at scale", () => {
       routeTestHooks.failReroutes = false;
     }
   }, 30000);
+});
+
+describe("reviewer's nested diagrams (60 seeds)", () => {
+  it("leave and enter every node perpendicular to its side, inside the canvas, with the 4 px floor", async () => {
+    for (let seed = 1; seed <= 60; seed++) {
+      const d = reviewerNested(seed); // seeds 3 (e36) and 60 (e26) ran along their target's border
+      const l = await layoutDiagram(d);
+      expect(sidewaysEnds(d, l), `seed ${seed}`).toEqual([]);
+      expect(outOfBounds(l).count, `seed ${seed}`).toBe(0);
+      expect(closeParallels(l, 4, d), `seed ${seed}`).toEqual([]);
+      expect(worstEndpoint(d, l).dist, `seed ${seed}`).toBeLessThanOrEqual(2);
+    }
+  }, 60000);
 });
 
 describe("determinism", () => {

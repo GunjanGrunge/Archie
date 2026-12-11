@@ -67,6 +67,40 @@ export function randomNested(seed: number): Diagram {
   return base({ nodes, groups, edges });
 }
 
+/** Nested diagrams from the Task 9 reviewer's probe generator (same seeds, same diagrams). */
+export function reviewerNested(seed: number): Diagram {
+  const rnd = rng(seed);
+  const nodes: Diagram["nodes"] = [];
+  const groups: Diagram["groups"] = [];
+  const edges: Diagram["edges"] = [];
+  for (let o = 0; o < 3; o++) {
+    const kids: string[] = [];
+    const ns = 2 + Math.floor(rnd() * 2);
+    for (let g = 0; g < ns; g++) {
+      const ids: string[] = [];
+      const k = 3 + Math.floor(rnd() * 4);
+      for (let i = 0; i < k; i++) {
+        const id = `n${o}_${g}_${i}`;
+        nodes.push({ id, label: rnd() < 0.3 ? "A rather long label that wraps" : `Svc ${o}${g}${i}`, icon: "x" });
+        ids.push(id);
+      }
+      groups.push({ id: `s${o}_${g}`, label: `Subnet ${o}.${g}`, provider: "azure", kind: "subnet", children: ids });
+      kids.push(`s${o}_${g}`);
+    }
+    nodes.push({ id: `x${o}`, label: `Loose ${o}`, icon: "x" });
+    kids.push(`x${o}`);
+    groups.push({ id: `o${o}`, label: `Outer ${o}`, provider: (["azure", "aws", "gcp"] as const)[o], kind: "vpc", children: kids });
+  }
+  for (let i = 0; i < 3; i++) nodes.push({ id: `u${i}`, label: `User ${i}`, icon: "x" });
+  const ne = 30 + Math.floor(rnd() * 25);
+  for (let k = 0; k < ne; k++) {
+    const a = nodes[Math.floor(rnd() * nodes.length)].id;
+    const b = nodes[Math.floor(rnd() * nodes.length)].id;
+    if (a !== b) edges.push({ id: `e${k}`, from: a, to: b, label: k % 2 ? `lbl ${k}` : undefined });
+  }
+  return base({ nodes, groups, edges });
+}
+
 /** `nGroups` flat groups of `perGroup` nodes with `nEdges` random edges. */
 export function randomFlat(nGroups: number, perGroup: number, nEdges: number, seed: number): Diagram {
   const rnd = rng(seed);
@@ -129,6 +163,27 @@ export function outOfBounds(l: Layout): { count: number; worst: number } {
       }
     }
   return { count, worst };
+}
+
+/**
+ * Edge ends that leave or enter their node sideways: the first (last) segment must be perpendicular to the
+ * node side its endpoint lies on, never running along the node's outline. Returns "edge:start|end" entries.
+ */
+export function sidewaysEnds(d: Diagram, l: Layout): string[] {
+  const out: string[] = [];
+  const check = (p: P, q: P, b: B, tag: string) => {
+    const onV = Math.abs(p.x - b.x) < 0.5 || Math.abs(p.x - b.x - b.w) < 0.5;
+    const onH = Math.abs(p.y - b.y) < 0.5 || Math.abs(p.y - b.y - b.h) < 0.5;
+    const horizontal = p.y === q.y;
+    if ((onV && !onH && !horizontal) || (onH && !onV && horizontal)) out.push(tag);
+  };
+  for (const e of d.edges) {
+    const pts = l.edges[e.id];
+    if (!pts || e.from === e.to || !l.nodes[e.from] || !l.nodes[e.to]) continue;
+    check(pts[0], pts[1], l.nodes[e.from], `${e.id}:start`);
+    check(pts[pts.length - 1], pts[pts.length - 2], l.nodes[e.to], `${e.id}:end`);
+  }
+  return out;
 }
 
 /** Distance from p to the border of b (0 on the border). */

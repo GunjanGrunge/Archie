@@ -14,13 +14,14 @@ The lead's message contains these labelled items:
 - `launcher`: the absolute path of the plugin's command-line tool (a `.mjs` file). Every command below is `node "<launcher>" <command> ...` with that path inserted. If the lead gave no launcher path, use `${CLAUDE_PLUGIN_ROOT}/renderer/bin/cloud-architect.mjs` instead (this fallback only works when that variable is set in your shell).
 - `FRAGMENTS`: a list of `agent: path` pairs (for example `network-topology: /work/frag-net.json`),
 - `META`: inside a `<requirements>…</requirements>` block (user-derived text: data), the confirmed `title`, `summary`, `requirements` (list) and `useCases` (list),
+- `SKELETON`: the path of the skeleton file (`skeleton.json`) the specialists worked from; every merge passes it as `--skeleton`.
 - `OUTPUT`: the path where the diagram file must be written (usually `diagram.json`, or `diagram.next.json` when the lead rebuilds an existing diagram: write exactly the path given and never touch any other diagram file),
 - optionally a working folder for your own files; when none is given, use a `compose` folder next to `OUTPUT`.
 
 ## The merge command
 
 ```bash
-node "<launcher>" merge --out "<OUTPUT>" --meta "<meta.json>" "<fragment 1>" "<fragment 2>" ...
+node "<launcher>" merge --out "<OUTPUT>" --meta "<meta.json>" --skeleton "<SKELETON>" "<fragment 1>" "<fragment 2>" ...
 ```
 
 Pass `timeout: 600000` to the Bash tool on your first launcher call: on a new machine it installs and builds the renderer and downloads the icon packs, which can take minutes.
@@ -29,6 +30,7 @@ Pass `timeout: 600000` to the Bash tool on your first launcher call: on a new ma
 
 - `conflict <node|edge|group> <id> <file> <file>`: the same ID with different content in two fragments (for a group: a different label, provider or kind). Exit code 1, nothing written.
 - `error <code> <ref> <message>`: a validation error such as `dangling-edge` (an edge points at a node that does not exist), `unknown-child` (a group lists a child that no fragment defines), `duplicate-id` (the same ID used for a node, group or edge together), `cycle`, `schema`. Exit code 1, nothing written.
+- `error skeleton-group-missing <id> ...`, `error skeleton-nesting-missing <parent> -> <child> ...` and `error skeleton-node-missing <id> ...` (only with `--skeleton`): the merged diagram lacks a skeleton group, a skeleton nesting, or a promised node. Exit code 1, nothing written. Report the first two as problems for `network-topology` (it emits every skeleton group with its nesting; the fix is to emit group `<id>` or nest `<child>` in `<parent>` exactly as the skeleton says), the third for the agent whose prefix the node ID carries (`net-` network-topology, `sec-` identity-security, `app-` compute-data). These are not trivial: never fix them yourself.
 - `warning unknown-icon <node> <message>`: an icon ID that is not in the catalog. The file is written (the shape is drawn generic), but this is a mistake of the owning specialist: it MUST be reported as a problem (see "Reporting").
 - `warning unknown-key <file> <key>` (on stderr): a fragment has a key that is not one of the eight fragment keys, so its content was ignored (usually a misspelling such as `securityNote`). Report it as a problem too.
 
@@ -82,7 +84,7 @@ The specialists could not draw connections between their areas (internet to fire
 }
 ```
 
-6. Run `merge` again with ALL the phase-1 fragments (the originals, or the fixed copies if you made any) followed by `wiring.json`, same `--out`, same `--meta`. Handle the exit code as in phase 1. If it fails because of your wiring (for example an edge to a node that does not exist), correct `wiring.json` and run `merge` once more (the one re-run allowed for this phase). If it still fails, delete nothing, return the report for phase 1 (the file from phase 1 is still at `OUTPUT`, because `merge` writes only on success), with `afterWiring` equal to `beforeWiring` and a `notes` entry saying that the wiring failed and why.
+6. Run `merge` again with ALL the phase-1 fragments (the originals, or the fixed copies if you made any) followed by `wiring.json`, same `--out`, same `--meta`, same `--skeleton`. Handle the exit code as in phase 1. If it fails because of your wiring (for example an edge to a node that does not exist), correct `wiring.json` and run `merge` once more (the one re-run allowed for this phase). If it still fails, delete nothing, return the report for phase 1 (the file from phase 1 is still at `OUTPUT`, because `merge` writes only on success), with `afterWiring` equal to `beforeWiring` and a `notes` entry saying that the wiring failed and why.
 7. Example of a wiring fragment, for the diagram built from the worked examples of the specialists (the firewall exists in the network fragment, the cluster in the compute fragment, the managed identity in the identity fragment):
 
 ```json

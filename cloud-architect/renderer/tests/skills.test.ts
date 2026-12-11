@@ -320,7 +320,8 @@ describe("fix round 2: delimiters, skeleton update, slug, launcher path", () => 
       expect(contract, tag).toContain(tag);
       expect(reference, tag).toContain(tag);
     }
-    expect(contract).toMatch(/replacing its `<` with `&lt;`/);
+    expect(contract).toMatch(/replacing EVERY `<` in the pasted text with `&lt;`/);
+    expect(reference).toMatch(/EVERY `<` in the pasted text written as `&lt;`/);
     expect(contract).toMatch(/Only your labelled fields outside the tags/);
     expect(contract).toMatch(/never put agent output or `problems` text outside `<fix>`/);
     expect(contract).toMatch(/Check each `OUTPUT` you pass/);
@@ -373,6 +374,24 @@ describe("fix round 2: delimiters, skeleton update, slug, launcher path", () => 
     expect(exporter.body).toMatch(/Folder slug/);
   });
 
+  it("the re-run block uses PROBLEM_TEXT and FIX_TEXT inside <fix>", () => {
+    expect(reference).toMatch(/<fix>\r?\nPROBLEM_TEXT\. How: FIX_TEXT\.\r?\n<\/fix>/);
+  });
+
+  it("merge passes --skeleton: composer prompt, contract and large-change flow", () => {
+    const c = agent("composer").body;
+    expect(c).toMatch(/merge --out "<OUTPUT>" --meta "<meta.json>" --skeleton "<SKELETON>"/);
+    expect(c).toMatch(/same `--skeleton`/);
+    for (const code of ["skeleton-group-missing", "skeleton-nesting-missing", "skeleton-node-missing"]) expect(c, code).toContain(code);
+    expect(c).toMatch(/problems for `network-topology`/);
+    expect(section(architect.body, "Agent input contract")).toMatch(/`SKELETON` \(so it can pass `--skeleton`/);
+    expect(architect.body).toMatch(/skeleton-group-missing/);
+    const large = section(exporter.body, "Large changes");
+    expect(large).toMatch(/ALWAYS re-run `network-topology`/);
+    expect(large).toContain("--skeleton");
+    expect(reference).toMatch(/Always re-run `network-topology` when the skeleton changed/);
+  });
+
   it("no wildcard or recursive rm anywhere", () => {
     for (const t of [architect.body, exporter.body, reference]) expect(t).not.toMatch(/\brm\b/);
   });
@@ -381,6 +400,9 @@ describe("fix round 2: delimiters, skeleton update, slug, launcher path", () => 
     const b = skill(name).body;
     expect(b).toMatch(/marketplace clones and cache copies/i);
     expect(b).toMatch(/newest/);
+    expect(b).toContain("-printf '%T@ %p\\n' 2>/dev/null | sort -n | tail -1 | cut -d' ' -f2-");
+    expect(b).toContain("ls -t");
+    expect(b).not.toMatch(/version folders sort by name/);
   });
 
   it.each(["architect", "export-diagram"])("the documented <base>/../../renderer/bin/cloud-architect.mjs exists for skills/%s", (name) => {
@@ -456,7 +478,7 @@ describe("the pipeline the architect skill prescribes", () => {
     expect(opsCheck.code, opsCheck.text).toBe(0);
 
     const diagram = join(folder, "diagram.json");
-    const merged = await run(["merge", "--out", diagram, "--meta", meta, ...paths, wiring]);
+    const merged = await run(["merge", "--out", diagram, "--meta", meta, "--skeleton", join(frags, "skeleton.json"), ...paths, wiring]);
     expect(merged.code, merged.text).toBe(0);
     expect(existsSync(diagram)).toBe(true);
 
@@ -496,8 +518,14 @@ describe("the pipeline the architect skill prescribes", () => {
     const c2 = await run(["check-fragment", net2Path, "--skeleton", skeleton2Path, "--prefix", "net-"]);
     expect(c2.code, c2.text).toBe(0);
     const next2 = join(folder, "diagram.next2.json");
-    const m2 = await run(["merge", "--out", next2, "--meta", meta, ...paths, wiring]);
+    const m2 = await run(["merge", "--out", next2, "--meta", meta, "--skeleton", skeleton2Path, ...paths, wiring]);
     expect(m2.code, m2.text).toBe(0);
+    // with the old network fragment (no vnet-dr) the skeleton check fails
+    const oldNet = join(frags, "old-network.json");
+    writeFileSync(oldNet, JSON.stringify(specialistFragments[0].fragments[0]));
+    const m3 = await run(["merge", "--out", join(folder, "diagram.next3.json"), "--meta", meta, "--skeleton", skeleton2Path, oldNet, ...paths.slice(1), wiring]);
+    expect(m3.code).toBe(1);
+    expect(m3.text).toMatch(/skeleton-group-missing vnet-dr/);
     const d2 = await run(["diff", diagram, next2]);
     expect(d2.out).toMatch(/^\+ group vnet-dr$/m);
     expect(d2.out).toMatch(/^~ group sub-connectivity children: /m);

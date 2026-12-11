@@ -345,12 +345,22 @@ interface Source {
 }
 
 async function merge(args: string[]): Promise<number> {
-  const { positional, options } = parseArgs(args, ["out", "meta", "cache-dir"]);
+  const { positional, options } = parseArgs(args, ["out", "meta", "cache-dir", "skeleton"]);
   const outOption = options.get("out");
   const metaOption = options.get("meta");
   if (outOption === undefined) throw new UsageError("--out <diagram.json> is required");
   if (metaOption === undefined) throw new UsageError("--meta <meta.json> is required");
   if (positional.length === 0) throw new UsageError("expected at least one fragment file");
+
+  let skeleton: SkeletonInfo | undefined;
+  if (options.has("skeleton")) {
+    const sk = readSkeleton(options.get("skeleton")!);
+    if ("error" in sk) {
+      console.error(sk.error);
+      return EXIT_USAGE;
+    }
+    skeleton = sk;
+  }
 
   // The meta file comes first, so the arrays it carries lead the merged arrays.
   const sources: Source[] = [];
@@ -489,6 +499,15 @@ async function merge(args: string[]): Promise<number> {
     return EXIT_INVALID;
   }
 
+  if (skeleton) {
+    const skErrors = checkSkeleton(skeleton, result.diagram!);
+    if (skErrors.length) {
+      for (const line of skErrors) console.log(line);
+      console.log(`Not merged: ${skErrors.length} skeleton error${skErrors.length === 1 ? "" : "s"}. Nothing was written.`);
+      return EXIT_INVALID;
+    }
+  }
+
   const out = resolve(outOption);
   mkdirSync(dirname(out), { recursive: true });
   const tmp = `${out}.tmp-${process.pid}`;
@@ -533,6 +552,30 @@ function readSkeleton(path: string): SkeletonInfo | { error: string } {
     }
   }
   return { groups, knownNodes: known };
+}
+
+/** Every skeleton group, its nesting of other skeleton groups, and every known node must be in the merged diagram. */
+function checkSkeleton(skeleton: SkeletonInfo, d: { nodes: { id: string }[]; groups: { id: string; children: string[] }[] }): string[] {
+  const out: string[] = [];
+  const groups = new Map(d.groups.map((g) => [g.id, g]));
+  const nodeIds = new Set(d.nodes.map((n) => n.id));
+  for (const [id, sg] of skeleton.groups) {
+    const g = groups.get(id);
+    if (!g) {
+      out.push(`error skeleton-group-missing ${id} the skeleton group is not in the merged diagram (owner: network-topology)`);
+      continue;
+    }
+    const children = Array.isArray(sg.children) ? sg.children : [];
+    for (const c of children) {
+      if (typeof c === "string" && skeleton.groups.has(c) && !g.children.includes(c)) {
+        out.push(`error skeleton-nesting-missing ${id} -> ${c} the skeleton nests ${c} inside ${id} (owner: network-topology)`);
+      }
+    }
+  }
+  for (const id of skeleton.knownNodes) {
+    if (!nodeIds.has(id)) out.push(`error skeleton-node-missing ${id} the skeleton promises this node (owner: the agent whose prefix it carries)`);
+  }
+  return out;
 }
 
 async function checkFragment(args: string[]): Promise<number> {
@@ -707,8 +750,8 @@ async function diff(args: string[]): Promise<number> {
 
 async function slugCommand(args: string[]): Promise<number> {
   const { positional } = parseArgs(args, []);
-  if (positional.length < 1) throw new UsageError('expected a title, e.g. slug "Contoso landing zone"');
-  console.log(folderSlug(positional.join(" ")));
+  if (positional.length !== 1) throw new UsageError('expected exactly one argument: quote the title, e.g. slug "Contoso landing zone"', true);
+  console.log(folderSlug(positional[0]));
   return 0;
 }
 
@@ -740,7 +783,7 @@ const commands: Record<string, Command> = {
   },
   merge: {
     summary: "Merge specialist fragments into one validated diagram file",
-    usage: "merge --out <diagram.json> --meta <meta.json> <fragment.json>... [--cache-dir <dir>]",
+    usage: "merge --out <diagram.json> --meta <meta.json> [--skeleton <skeleton.json>] <fragment.json>... [--cache-dir <dir>]",
     run: merge,
   },
   "check-fragment": {

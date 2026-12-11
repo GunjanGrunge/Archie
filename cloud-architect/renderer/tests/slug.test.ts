@@ -48,6 +48,13 @@ describe("folderSlug (ASCII folder name for diagrams/<slug>/)", () => {
     expect(out).toBe("contoso-landing-zone");
   });
 
+  it("the slug command wants exactly one argument and says to quote the title", async () => {
+    let err = "";
+    vi.spyOn(console, "error").mockImplementation((...a: unknown[]) => void (err += a.join(" ") + "\n"));
+    expect(await main(["slug", "Contoso", "Landing"])).toBe(2);
+    expect(err).toMatch(/quote the title/);
+  });
+
   it("the slug command needs a title", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     expect(await main(["slug"])).toBe(2);

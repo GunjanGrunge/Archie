@@ -7,7 +7,7 @@
     "node": ">=20"
   },
   "bin": {
-    "cloud-architect": "dist/cli.js"
+    "cloud-architect": "bin/cloud-architect.mjs"
   },
   "scripts": {
     "build": "tsc && node scripts/copy-assets.mjs",

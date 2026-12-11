@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach, beforeAll, afterAll } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { main } from "../src/cli.js";
 import { writeStubIconCache } from "./helpers/stub-icons.js";
 
@@ -52,10 +52,12 @@ describe("list-icons", () => {
   it("includes built-in generic and onprem icons", async () => {
     const c = capture();
     expect(await main(["list-icons", "--provider", "generic", "--cache-dir", cache])).toBe(0);
-    expect(lines(c.out)).toEqual(["generic.internet", "generic.user"]);
+    expect(lines(c.out)).toEqual(
+      ["api", "container", "database", "function", "internet", "monitor", "network", "queue", "security", "server", "service", "storage", "user"].map((n) => `generic.${n}`),
+    );
     const d = capture();
     expect(await main(["list-icons", "--provider", "onprem", "--cache-dir", cache])).toBe(0);
-    expect(lines(d.out)).toEqual(["onprem.datacenter"]);
+    expect(lines(d.out)).toEqual(["onprem.datacenter", "onprem.firewall", "onprem.server"]);
   });
 
   it("--labels adds a tab and the human label", async () => {
@@ -100,6 +102,13 @@ describe("list-icons", () => {
     expect(c.err).toMatch(/2 of 6/);
   });
 
+  it("says so on stderr (and prints nothing) when no icon matches", async () => {
+    const c = capture();
+    expect(await main(["list-icons", "--provider", "azure", "--query", "zzz-nothing", "--cache-dir", cache])).toBe(0);
+    expect(c.out).toBe("");
+    expect(c.err).toContain('no icons match "zzz-nothing" for azure');
+  });
+
   it("rejects --limit that is not a positive integer", async () => {
     const c = capture();
     expect(await main(["list-icons", "--provider", "azure", "--limit", "0", "--cache-dir", cache])).toBe(2);
@@ -110,6 +119,7 @@ describe("list-icons", () => {
     let c = capture();
     expect(await main(["list-icons", "--provider", "oracle", "--cache-dir", cache])).toBe(2);
     expect(c.err).toMatch(/azure, aws, gcp, onprem, generic/);
+    expect(c.err.trim().split("\n")).toHaveLength(1);
     vi.restoreAllMocks();
     c = capture();
     expect(await main(["list-icons", "--cache-dir", cache])).toBe(2);
@@ -302,6 +312,19 @@ describe("merge", () => {
     expect(await main(["merge", "--out", join(base, "x.json"), "--meta", meta])).toBe(2);
   });
 
+  it("warns on stderr about unknown fragment keys (file and key) but still merges", async () => {
+    const r = await merge([{ ...frag({ nodes: [node("a")] }), securityNote: ["typo"] }]);
+    expect(r.code, r.text).toBe(0);
+    expect(r.text).toMatch(/warning unknown-key .*frag 0\.json securityNote/);
+    expect(JSON.parse(readFileSync(r.out, "utf8")).securityNotes).toEqual([]);
+  });
+
+  it("writes atomically: no temporary file is left next to the output", async () => {
+    const r = await merge([frag({ nodes: [node("a")] })]);
+    expect(r.code, r.text).toBe(0);
+    expect(readdirSync(dirname(r.out))).toEqual(["diagram.json"]);
+  });
+
   it("produces a file that `validate` accepts", async () => {
     const r = await merge([frag({ nodes: [node("a"), node("b")], edges: [{ id: "e", from: "a", to: "b" }] })]);
     expect(r.code, r.text).toBe(0);
@@ -309,5 +332,111 @@ describe("merge", () => {
     const c = capture();
     expect(await main(["validate", r.out, "--cache-dir", cache])).toBe(0);
     expect(c.out).toMatch(/valid/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+describe("check-fragment", () => {
+  const SKELETON = {
+    groups: [
+      { id: "tenant", label: "Tenant", provider: "azure", kind: "management-group", children: ["sub-app"] },
+      { id: "sub-app", label: "App subscription", provider: "azure", kind: "subscription", children: [] },
+    ],
+    knownNodes: [{ id: "net-internet", label: "Internet" }],
+  };
+  const good = () =>
+    frag({
+      nodes: [node("app-a", "azure.firewall", { note: "Does a thing for a reason." }), node("app-b", "azure.key-vault", { note: "Stores secrets." })],
+      groups: [{ id: "sub-app", label: "App subscription", provider: "azure", kind: "subscription", children: ["app-a", "app-b"] }],
+      edges: [{ id: "app-e-1", from: "app-a", to: "app-b", label: "x" }],
+    });
+
+  async function check(fragment: unknown, withSkeleton = true, extra: string[] = []) {
+    const f = write("fragment.json", fragment);
+    const args = ["check-fragment", f, "--cache-dir", cache, ...extra];
+    if (withSkeleton) args.push("--skeleton", write("skeleton.json", SKELETON));
+    const c = capture();
+    const code = await main(args);
+    vi.restoreAllMocks();
+    return { code, text: c.out + c.err };
+  }
+
+  it("accepts a good fragment, with and without a skeleton", async () => {
+    expect((await check(good())).code).toBe(0);
+    const r = await check(good(), false);
+    expect(r.code, r.text).toBe(0);
+    expect(r.text).toMatch(/Fragment is valid/);
+  });
+
+  it("reports missing and unknown keys and non-array values", async () => {
+    const f: Record<string, unknown> = good();
+    delete f.costNotes;
+    f.securityNote = [];
+    f.risks = "x";
+    const r = await check(f);
+    expect(r.code).toBe(1);
+    expect(r.text).toMatch(/error missing-key costNotes/);
+    expect(r.text).toMatch(/error unknown-key securityNote/);
+    expect(r.text).toMatch(/error not-array risks/);
+  });
+
+  it("treats an icon that is not in the catalog as an error", async () => {
+    const f = good();
+    f.nodes[0].icon = "azure.made-up-service";
+    const r = await check(f);
+    expect(r.code).toBe(1);
+    expect(r.text).toMatch(/error unknown-icon app-a .*azure\.made-up-service/);
+  });
+
+  it("reports duplicate ids, non-kebab ids and missing notes", async () => {
+    const f = good();
+    f.nodes.push(node("app-a", "azure.firewall", { note: "dup" }), node("App_C", "azure.firewall", { note: " " }));
+    const r = await check(f);
+    expect(r.code).toBe(1);
+    expect(r.text).toMatch(/error duplicate-id app-a/);
+    expect(r.text).toMatch(/error bad-id App_C/);
+    expect(r.text).toMatch(/error missing-note App_C/);
+  });
+
+  it("checks edge ends and group children, allowing skeleton groups and known nodes", async () => {
+    const f = good();
+    f.edges.push({ id: "app-e-2", from: "app-a", to: "ghost" }, { id: "app-e-3", from: "net-internet", to: "app-a" });
+    f.groups[0].children.push("nowhere", "tenant");
+    const r = await check(f);
+    expect(r.code).toBe(1);
+    expect(r.text).toMatch(/error dangling-edge ghost/);
+    expect(r.text).not.toMatch(/dangling-edge net-internet/);
+    expect(r.text).toMatch(/error unknown-child nowhere/);
+    expect(r.text).not.toMatch(/unknown-child tenant/);
+    // without the skeleton the known node is not known either
+    const r2 = await check(f, false);
+    expect(r2.text).toMatch(/dangling-edge net-internet/);
+  });
+
+  it("requires skeleton groups to be copied exactly and only warns about new groups", async () => {
+    const f = good();
+    f.groups[0].label = "Changed";
+    f.groups.push({ id: "app-snet", label: "Subnet", provider: "azure", kind: "subnet", children: [] });
+    const r = await check(f);
+    expect(r.code).toBe(1);
+    expect(r.text).toMatch(/error skeleton-mismatch sub-app .*label/);
+    expect(r.text).toMatch(/warning new-group app-snet/);
+  });
+
+  it("exits 2 for unreadable JSON, a missing skeleton file and non-objects", async () => {
+    const c = capture();
+    expect(await main(["check-fragment", join(base, "nope.json"), "--cache-dir", cache])).toBe(2);
+    expect(await main(["check-fragment", write("bad.json", "{ no"), "--cache-dir", cache])).toBe(2);
+    expect(await main(["check-fragment", write("arr.json", "[]"), "--cache-dir", cache])).toBe(2);
+    expect(await main(["check-fragment", write("ok.json", good()), "--skeleton", join(base, "nosk.json"), "--cache-dir", cache])).toBe(2);
+    expect(c.err).toMatch(/nope\.json/);
+  });
+
+  it("is read-only: writes nothing next to the fragment", async () => {
+    const f = write("fragment.json", good());
+    capture();
+    await main(["check-fragment", f, "--cache-dir", cache]);
+    expect(readdirSync(dirname(f))).toEqual(["fragment.json"]);
   });
 });

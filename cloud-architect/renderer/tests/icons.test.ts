@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -76,10 +76,21 @@ describe("buildCatalog (fixture packs)", () => {
   });
 
   it("has the built-in neutral shapes", () => {
-    for (const id of ["generic.user", "generic.internet", "onprem.datacenter"]) {
-      expect(catalog.has(id)).toBe(true);
+    const ids = [
+      "generic.user", "generic.internet", "onprem.datacenter", "generic.service", "generic.database", "generic.server",
+      "generic.storage", "generic.network", "generic.security", "generic.queue", "generic.monitor", "generic.api",
+      "generic.container", "generic.function", "onprem.server", "onprem.firewall",
+    ];
+    for (const id of ids) {
+      expect(catalog.has(id), id).toBe(true);
       expect(catalog.svg(id)).toMatch(/^<svg[\s\S]*<\/svg>$/);
+      expect(catalog.svg(id)).not.toMatch(/<(script|image|text|foreignObject)/);
+      expect(catalog.resolve(id)?.label.length).toBeGreaterThan(2);
     }
+    expect(catalog.resolve("message queue")?.id).toBe("generic.queue");
+    expect(catalog.resolve("Kafka")?.id).toBe("generic.queue");
+    expect(catalog.resolve("SIEM")?.id).toBe("generic.security");
+    expect(catalog.resolve("Perimeter firewall")?.id).toBe("onprem.firewall");
     expect(catalog.resolve("generic.user")?.provider).toBe("generic");
     expect(catalog.resolve("onprem.datacenter")?.provider).toBe("onprem");
   });
@@ -420,6 +431,45 @@ describe("ensureIconPacks", () => {
     await ensureIconPacks({ cacheDir, sources: [SRC("aws", "aws-q3")], fetchFn: second as unknown as typeof fetch });
     const ids = buildCatalog(cacheDir, ALIASES).list("aws").map((e) => e.id);
     expect(ids).toEqual(["aws.batch"]);
+  });
+});
+
+describe("ensureIconPacks with concurrent processes", () => {
+  it("leaves another process's fresh in-progress folder alone and removes abandoned ones", async () => {
+    const cacheDir = tempCache();
+    const providerDir = join(cacheDir, "azure");
+    const fresh = join(providerDir, ".tmp-other-4242");
+    const abandoned = join(providerDir, ".tmp-dead-1");
+    for (const d of [fresh, abandoned]) {
+      mkdirSync(d, { recursive: true });
+      writeFileSync(join(d, "partial.svg"), "<svg/>");
+    }
+    const old = new Date(Date.now() - 11 * 60 * 1000);
+    utimesSync(abandoned, old, old);
+    const fetchFn = vi.fn(async () => zipResponse(zipFixturePack("azure", "Azure_Public_Service_Icons_V25")));
+    await ensureIconPacks({ cacheDir, sources: [SRC("azure", "az")], fetchFn: fetchFn as unknown as typeof fetch });
+    expect(existsSync(fresh)).toBe(true);
+    expect(existsSync(abandoned)).toBe(false);
+    expect(existsSync(join(providerDir, "az", ".pack.json"))).toBe(true);
+  });
+
+  it("two simultaneous installs both succeed, keep one intact pack and leave no temporary folders", async () => {
+    const cacheDir = tempCache();
+    const zip = zipFixturePack("azure", "Azure_Public_Service_Icons_V25");
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let started = 0;
+    const fetchFn = vi.fn(async () => {
+      if (++started === 2) release();
+      await gate; // both downloads are in flight before either one unpacks
+      return zipResponse(zip);
+    });
+    const run = () => ensureIconPacks({ cacheDir, sources: [SRC("azure", "az")], fetchFn: fetchFn as unknown as typeof fetch });
+    await Promise.all([run(), run()]);
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+    expect(readdirSync(join(cacheDir, "azure"))).toEqual(["az"]);
+    expect(buildCatalog(cacheDir, ALIASES).list("azure").length).toBeGreaterThan(0);
+    expect(JSON.parse(readFileSync(join(cacheDir, "azure", "az", ".pack.json"), "utf8")).url).toBe(SRC("azure", "az").url);
   });
 });
 

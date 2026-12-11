@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, posix, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +17,9 @@ export class IconSetupError extends Error {
     this.name = "IconSetupError";
   }
 }
+
+/** In-progress unpack folders of other processes are left alone until they are this old (ms). */
+const STALE_TMP_MS = 10 * 60 * 1000;
 
 /** Marker written inside a pack folder once it is fully unpacked. */
 const MARKER = ".pack.json";
@@ -125,7 +128,7 @@ export async function ensureIconPacks(opts: {
       const name = packName(source.url);
       const dir = join(providerDir, name);
       if (isComplete(dir, source.url)) continue;
-      const tmp = join(providerDir, `.tmp-${name}-${process.pid}`);
+      const tmp = join(providerDir, `.tmp-${name}-${process.pid}-${Math.random().toString(36).slice(2, 8)}`);
       try {
         const zip = await download(fetchFn, source.url);
         rmSync(tmp, { recursive: true, force: true });
@@ -135,8 +138,18 @@ export async function ensureIconPacks(opts: {
           join(tmp, MARKER),
           JSON.stringify({ url: source.url, licenceUrl: source.licenceUrl, installedAt: new Date().toISOString() }),
         );
+        if (isComplete(dir, source.url)) {
+          // Another process finished this pack while we were unpacking: keep theirs.
+          rmSync(tmp, { recursive: true, force: true });
+          continue;
+        }
         rmSync(dir, { recursive: true, force: true });
-        renameSync(tmp, dir);
+        try {
+          renameSync(tmp, dir);
+        } catch (err) {
+          if (!isComplete(dir, source.url)) throw err;
+          rmSync(tmp, { recursive: true, force: true }); // lost the race to a concurrent finisher
+        }
       } catch (err) {
         rmSync(tmp, { recursive: true, force: true });
         providerFailures.push({ url: source.url, reason: err instanceof Error ? err.message : String(err) });
@@ -156,7 +169,17 @@ export async function ensureIconPacks(opts: {
     } else {
       const keep = new Set(wanted.map((s) => packName(s.url)));
       for (const entry of existsSync(providerDir) ? readdirSync(providerDir) : []) {
-        if (!keep.has(entry)) rmSync(join(providerDir, entry), { recursive: true, force: true });
+        if (keep.has(entry)) continue;
+        const path = join(providerDir, entry);
+        if (entry.startsWith(".tmp-")) {
+          // Possibly another process unpacking right now: only remove leftovers that are clearly abandoned.
+          try {
+            if (Date.now() - statSync(path).mtimeMs < STALE_TMP_MS) continue;
+          } catch {
+            continue;
+          }
+        }
+        rmSync(path, { recursive: true, force: true });
       }
     }
   }

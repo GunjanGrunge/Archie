@@ -64,6 +64,97 @@ const BUILTIN: { id: string; provider: Provider; label: string; svg: string }[] 
       '<circle cx="21" cy="52" r="1.5" fill="#7ed321"/>' +
       "</svg>",
   },
+  {
+    id: "generic.service",
+    provider: "generic",
+    label: "Service",
+    svg:
+      "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" rx=\"10\" fill=\"#e6e9ed\" stroke=\"#5f6b7a\" stroke-width=\"3\"/><circle cx=\"32\" cy=\"32\" r=\"10\" fill=\"#5f6b7a\"/><circle cx=\"32\" cy=\"32\" r=\"4\" fill=\"#e6e9ed\"/></svg>",
+  },
+  {
+    id: "generic.database",
+    provider: "generic",
+    label: "Database",
+    svg:
+      "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><path d=\"M10 14v36c0 5 9.8 9 22 9s22-4 22-9V14\" fill=\"#e6e9ed\" stroke=\"#5f6b7a\" stroke-width=\"3\"/><ellipse cx=\"32\" cy=\"14\" rx=\"22\" ry=\"8\" fill=\"#e6e9ed\" stroke=\"#5f6b7a\" stroke-width=\"3\"/><path d=\"M10 28c0 5 9.8 9 22 9s22-4 22-9M10 40c0 5 9.8 9 22 9s22-4 22-9\" fill=\"none\" stroke=\"#5f6b7a\" stroke-width=\"3\"/></svg>",
+  },
+  {
+    id: "generic.server",
+    provider: "generic",
+    label: "Server",
+    svg:
+      "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><rect x=\"10\" y=\"8\" width=\"44\" height=\"20\" rx=\"3\" fill=\"#e6e9ed\" stroke=\"#5f6b7a\" stroke-width=\"3\"/><rect x=\"10\" y=\"36\" width=\"44\" height=\"20\" rx=\"3\" fill=\"#e6e9ed\" stroke=\"#5f6b7a\" stroke-width=\"3\"/><circle cx=\"18\" cy=\"18\" r=\"2.5\" fill=\"#5f6b7a\"/><circle cx=\"18\" cy=\"46\" r=\"2.5\" fill=\"#5f6b7a\"/><path d=\"M28 18h18M28 46h18\" stroke=\"#5f6b7a\" stroke-width=\"3\" stroke-linecap=\"round\"/></svg>",
+  },
+  {
+    id: "generic.storage",
+    provider: "generic",
+    label: "Storage",
+    svg:
+      "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><path d=\"M8 24h48v28a4 4 0 0 1-4 4H12a4 4 0 0 1-4-4z\" fill=\"#e6e9ed\" stroke=\"#5f6b7a\" stroke-width=\"3\" stroke-linejoin=\"round\"/><path d=\"M8 24l5-14h38l5 14\" fill=\"none\" stroke=\"#5f6b7a\" stroke-width=\"3\" stroke-linejoin=\"round\"/><path d=\"M24 36h16\" stroke=\"#5f6b7a\" stroke-width=\"3\" stroke-linecap=\"round\"/></svg>",
+  },
+  {
+    id: "generic.network",
+    provider: "generic",
+    label: "Network",
+    svg:
+      "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><path d=\"M32 16v14M32 30L14 46M32 30l18 16\" fill=\"none\" stroke=\"#5f6b7a\" stroke-width=\"3\" stroke-linecap=\"round\"/><circle cx=\"32\" cy=\"12\" r=\"7\" fill=\"#5f6b7a\"/><circle cx=\"14\" cy=\"50\" r=\"7\" fill=\"#5f6b7a\"/><circle cx=\"50\" cy=\"50\" r=\"7\" fill=\"#5f6b7a\"/></svg>",
+  },
+  {
+    id: "generic.security",
+    provider: "generic",
+    label: "Security",
+    svg:
+      "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><path d=\"M32 6l20 7v16c0 14-8.5 23-20 29C20.500 52 12 43 12 29V13z\" fill=\"#e6e9ed\" stroke=\"#5f6b7a\" stroke-width=\"3\" stroke-linejoin=\"round\"/><path d=\"M22 31l7 7 13-14\" fill=\"none\" stroke=\"#5f6b7a\" stroke-width=\"4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>",
+  },
+  {
+    id: "generic.queue",
+    provider: "generic",
+    label: "Message queue",
+    svg:
+      "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><rect x=\"6\" y=\"22\" width=\"14\" height=\"20\" rx=\"2\" fill=\"#5f6b7a\"/><rect x=\"25\" y=\"22\" width=\"14\" height=\"20\" rx=\"2\" fill=\"#e6e9ed\" stroke=\"#5f6b7a\" stroke-width=\"3\"/><path d=\"M46 32h12M53 26l6 6-6 6\" fill=\"none\" stroke=\"#5f6b7a\" stroke-width=\"3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>",
+  },
+  {
+    id: "generic.monitor",
+    provider: "generic",
+    label: "Monitoring",
+    svg:
+      "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><rect x=\"6\" y=\"10\" width=\"52\" height=\"36\" rx=\"4\" fill=\"#e6e9ed\" stroke=\"#5f6b7a\" stroke-width=\"3\"/><path d=\"M12 36l10-10 8 6 10-14 12 12\" fill=\"none\" stroke=\"#5f6b7a\" stroke-width=\"3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M24 56h16M32 46v10\" stroke=\"#5f6b7a\" stroke-width=\"3\" stroke-linecap=\"round\"/></svg>",
+  },
+  {
+    id: "generic.api",
+    provider: "generic",
+    label: "API",
+    svg:
+      "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><path d=\"M24 12c-6 0-8 3-8 8v6c0 4-2 6-6 6 4 0 6 2 6 6v6c0 5 2 8 8 8M40 12c6 0 8 3 8 8v6c0 4 2 6 6 6-4 0-6 2-6 6v6c0 5-2 8-8 8\" fill=\"none\" stroke=\"#5f6b7a\" stroke-width=\"3.500\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><circle cx=\"32\" cy=\"32\" r=\"3\" fill=\"#5f6b7a\"/></svg>",
+  },
+  {
+    id: "generic.container",
+    provider: "generic",
+    label: "Container",
+    svg:
+      "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><path d=\"M32 6l22 12v28L32 58 10 46V18z\" fill=\"#e6e9ed\" stroke=\"#5f6b7a\" stroke-width=\"3\" stroke-linejoin=\"round\"/><path d=\"M10 18l22 12 22-12M32 30v28\" fill=\"none\" stroke=\"#5f6b7a\" stroke-width=\"3\" stroke-linejoin=\"round\"/></svg>",
+  },
+  {
+    id: "generic.function",
+    provider: "generic",
+    label: "Function",
+    svg:
+      "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" rx=\"10\" fill=\"#e6e9ed\" stroke=\"#5f6b7a\" stroke-width=\"3\"/><path d=\"M36 14L22 34h10l-4 16 14-20H32z\" fill=\"#5f6b7a\"/></svg>",
+  },
+  {
+    id: "onprem.server",
+    provider: "onprem",
+    label: "Server",
+    svg:
+      "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><rect x=\"16\" y=\"6\" width=\"32\" height=\"52\" rx=\"3\" fill=\"#e6e9ed\" stroke=\"#5f6b7a\" stroke-width=\"3\"/><path d=\"M22 18h20M22 28h20M22 38h20\" stroke=\"#5f6b7a\" stroke-width=\"3\" stroke-linecap=\"round\"/><circle cx=\"26\" cy=\"49\" r=\"2.500\" fill=\"#7ed321\"/><circle cx=\"34\" cy=\"49\" r=\"2.500\" fill=\"#5f6b7a\"/></svg>",
+  },
+  {
+    id: "onprem.firewall",
+    provider: "onprem",
+    label: "Firewall",
+    svg:
+      "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><rect x=\"6\" y=\"12\" width=\"52\" height=\"40\" rx=\"3\" fill=\"#e6e9ed\" stroke=\"#5f6b7a\" stroke-width=\"3\"/><path d=\"M6 25.300h52M6 38.700h52M22 12v13.300M42 12v13.300M32 25.300v13.400M14 38.700V52M32 38.700V52M50 38.700V52\" fill=\"none\" stroke=\"#5f6b7a\" stroke-width=\"3\"/></svg>",
+  },
 ];
 
 // ---------------------------------------------------------------------------

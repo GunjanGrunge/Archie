@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildCatalog, defaultAliasesPath, type IconCatalog } from "./icons/catalog.js";
@@ -26,7 +26,12 @@ type Command = {
   run: (args: string[]) => Promise<number>;
 };
 
-class UsageError extends Error {}
+class UsageError extends Error {
+  /** `oneLine`: print only the message, without the usage line. */
+  constructor(message: string, readonly oneLine = false) {
+    super(message);
+  }
+}
 
 /** Splits `args` into positionals and `--name value` / `--name=value` options (only the names in `known`). */
 function parseArgs(
@@ -277,7 +282,7 @@ async function listIcons(args: string[]): Promise<number> {
   const provider = options.get("provider");
   if (provider === undefined) throw new UsageError(`--provider <${PROVIDERS.join("|")}> is required`);
   if (!(PROVIDERS as readonly string[]).includes(provider)) {
-    throw new UsageError(`unknown provider "${provider}"; valid providers are ${PROVIDERS.join(", ")}`);
+    throw new UsageError(`unknown provider "${provider}"; valid providers are ${PROVIDERS.join(", ")}`, true);
   }
   const limitRaw = options.get("limit") ?? "200";
   const limit = Number(limitRaw);
@@ -294,6 +299,10 @@ async function listIcons(args: string[]): Promise<number> {
     const hay = [e.id, e.label, ...(aliases.get(e.id) ?? [])].join(" ").toLowerCase();
     return tokens.every((t) => hay.includes(t));
   });
+  if (matches.length === 0 && tokens.length) {
+    console.warn(`no icons match "${tokens.join(" ")}" for ${provider}`);
+    return 0;
+  }
   const shown = matches.slice(0, limit);
   for (const e of shown) console.log(options.has("labels") ? `${e.id}\t${e.label}` : e.id);
   if (shown.length < matches.length) {
@@ -353,6 +362,11 @@ async function merge(args: string[]): Promise<number> {
       if (v !== undefined && !Array.isArray(v)) {
         console.error(`The ${what} file "${file}": "${key}" must be an array.`);
         return EXIT_USAGE;
+      }
+    }
+    if (what === "fragment") {
+      for (const key of Object.keys(input.value)) {
+        if (!(FRAGMENT_KEYS as readonly string[]).includes(key)) console.warn(`warning unknown-key ${file} ${key}: ignored (not a fragment key)`);
       }
     }
     sources.push({ file, data: input.value });
@@ -469,12 +483,171 @@ async function merge(args: string[]): Promise<number> {
 
   const out = resolve(outOption);
   mkdirSync(dirname(out), { recursive: true });
-  writeFileSync(out, JSON.stringify(diagram, null, 2) + "\n");
+  const tmp = `${out}.tmp-${process.pid}`;
+  try {
+    writeFileSync(tmp, JSON.stringify(diagram, null, 2) + "\n");
+    renameSync(tmp, out);
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    throw err;
+  }
   const d = result.diagram!;
   console.log(
     `Wrote ${out}: ${d.nodes.length} nodes, ${d.groups.length} groups, ${d.edges.length} edges` +
       `${warnings ? `, ${warnings} warning${warnings === 1 ? "" : "s"}` : ""}.`,
   );
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
+
+const KEBAB = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+interface SkeletonInfo {
+  groups: Map<string, Record<string, unknown>>;
+  knownNodes: Set<string>;
+}
+
+/** Reads a skeleton file: `{ "groups": [{id,label,provider,kind,children}], "knownNodes"?: [{id,label?}|string] }`. */
+function readSkeleton(path: string): SkeletonInfo | { error: string } {
+  const input = readJson(path, "skeleton");
+  if ("error" in input) return input;
+  const v = input.value;
+  if (!isObject(v) || !Array.isArray(v.groups)) return { error: `The skeleton file "${path}" must be an object with a "groups" array.` };
+  const groups = new Map<string, Record<string, unknown>>();
+  for (const g of v.groups) if (isObject(g) && typeof g.id === "string") groups.set(g.id, g);
+  const known = new Set<string>();
+  if (v.knownNodes !== undefined) {
+    if (!Array.isArray(v.knownNodes)) return { error: `The skeleton file "${path}": "knownNodes" must be an array.` };
+    for (const k of v.knownNodes) {
+      const id = typeof k === "string" ? k : isObject(k) && typeof k.id === "string" ? k.id : undefined;
+      if (id) known.add(id);
+    }
+  }
+  return { groups, knownNodes: known };
+}
+
+async function checkFragment(args: string[]): Promise<number> {
+  const { positional, options } = parseArgs(args, ["skeleton", "cache-dir"]);
+  if (positional.length !== 1) throw new UsageError("expected exactly one fragment file");
+  const input = readJson(positional[0], "fragment");
+  if ("error" in input) {
+    console.error(input.error);
+    return EXIT_USAGE;
+  }
+  if (!isObject(input.value)) {
+    console.error(`The fragment file "${positional[0]}" must contain a JSON object.`);
+    return EXIT_USAGE;
+  }
+  const frag = input.value;
+  let skeleton: SkeletonInfo | undefined;
+  if (options.has("skeleton")) {
+    const sk = readSkeleton(options.get("skeleton")!);
+    if ("error" in sk) {
+      console.error(sk.error);
+      return EXIT_USAGE;
+    }
+    skeleton = sk;
+  }
+  const prepared = await prepareCatalog(resolve(options.get("cache-dir") ?? defaultCacheDir()));
+  if (typeof prepared === "number") return prepared;
+  const catalog = prepared;
+
+  const issues: { severity: "error" | "warning"; code: string; ref: string; message: string }[] = [];
+  const add = (severity: "error" | "warning", code: string, ref: string, message: string) => issues.push({ severity, code, ref, message });
+
+  for (const key of Object.keys(frag)) {
+    if (!(FRAGMENT_KEYS as readonly string[]).includes(key)) {
+      add("error", "unknown-key", key, `Unknown key "${key}"; the fragment has exactly these keys: ${FRAGMENT_KEYS.join(", ")} (a misspelt key would be ignored by the merge)`);
+    }
+  }
+  for (const key of FRAGMENT_KEYS) {
+    if (!(key in frag)) add("error", "missing-key", key, `Missing key "${key}"; use [] when there is nothing`);
+    else if (!Array.isArray(frag[key])) add("error", "not-array", key, `"${key}" must be an array`);
+  }
+  const arr = (k: string): unknown[] => (Array.isArray(frag[k]) ? (frag[k] as unknown[]) : []);
+
+  const str = (v: unknown) => typeof v === "string";
+  const nodes = arr("nodes").filter(isObject);
+  const groups = arr("groups").filter(isObject);
+  const edges = arr("edges").filter(isObject);
+  for (const [kind, list] of [["nodes", arr("nodes")], ["groups", arr("groups")], ["edges", arr("edges")]] as const) {
+    list.forEach((item, i) => {
+      if (!isObject(item)) add("error", "schema", `${kind}[${i}]`, `${kind}[${i}] must be an object`);
+    });
+  }
+  for (const n of nodes) {
+    for (const k of ["id", "label", "icon"]) if (!str(n[k]) || n[k] === "") add("error", "schema", String(n.id ?? "-"), `Node "${String(n.id ?? "?")}" needs a non-empty string "${k}"`);
+  }
+  for (const g of groups) {
+    for (const k of ["id", "label", "kind"]) if (!str(g[k])) add("error", "schema", String(g.id ?? "-"), `Group "${String(g.id ?? "?")}" needs a string "${k}"`);
+    if (!["azure", "aws", "gcp", "onprem", "generic"].includes(String(g.provider))) {
+      add("error", "schema", String(g.id ?? "-"), `Group "${String(g.id ?? "?")}" has provider "${String(g.provider)}"; use azure, aws, gcp, onprem or generic`);
+    }
+    if (!Array.isArray(g.children) || !g.children.every(str)) add("error", "schema", String(g.id ?? "-"), `Group "${String(g.id ?? "?")}" needs "children" as an array of ids`);
+  }
+  for (const e of edges) {
+    for (const k of ["id", "from", "to"]) if (!str(e[k]) || e[k] === "") add("error", "schema", String(e.id ?? "-"), `Edge "${String(e.id ?? "?")}" needs a non-empty string "${k}"`);
+    if (e.style !== undefined && e.style !== "dashed" && e.style !== "solid") add("error", "schema", String(e.id ?? "-"), `Edge "${String(e.id ?? "?")}" has style "${String(e.style)}"; use "dashed" or leave it out`);
+  }
+
+  // ids: unique within the fragment (a skeleton group id repeated in one fragment is still one id), kebab-case
+  const seen = new Set<string>();
+  for (const item of [...nodes, ...groups, ...edges]) {
+    const id = item.id;
+    if (!str(id) || id === "") continue;
+    if (seen.has(id)) add("error", "duplicate-id", id, `Duplicate id "${id}" in this fragment`);
+    seen.add(id);
+    if (!KEBAB.test(id)) add("error", "bad-id", id, `Id "${id}" must be lowercase kebab-case (a-z, 0-9, single dashes)`);
+  }
+
+  // nodes: catalog icon (an error here, unlike merge) and a note
+  for (const n of nodes) {
+    if (str(n.icon) && n.icon !== "" && !catalog.has(n.icon)) {
+      add("error", "unknown-icon", String(n.id), `Node "${String(n.id)}" uses icon "${n.icon}", which is not in the catalog; find a real ID with list-icons or use a neutral generic/onprem shape and add a "no official icon: ..." assumption`);
+    }
+    if (!str(n.note) || n.note.trim() === "") add("error", "missing-note", String(n.id), `Node "${String(n.id)}" needs a one-sentence note`);
+  }
+
+  // references
+  const nodeIds = new Set(nodes.map((n) => n.id).filter(str));
+  const groupIds = new Set(groups.map((g) => g.id).filter(str));
+  for (const e of edges) {
+    for (const end of [e.from, e.to]) {
+      if (str(end) && end !== "" && !nodeIds.has(end) && !skeleton?.knownNodes.has(end)) {
+        add("error", "dangling-edge", end, `Edge "${String(e.id)}" ends at "${end}", which is neither a node of this fragment${skeleton ? " nor a known node in the skeleton" : ""}`);
+      }
+    }
+  }
+  for (const g of groups) {
+    if (!Array.isArray(g.children)) continue;
+    for (const c of g.children) {
+      if (str(c) && !nodeIds.has(c) && !groupIds.has(c) && !skeleton?.groups.has(c)) {
+        add("error", "unknown-child", c, `Group "${String(g.id)}" lists child "${c}", which is not defined in this fragment${skeleton ? " or the skeleton" : ""}`);
+      }
+    }
+  }
+  if (skeleton) {
+    for (const g of groups) {
+      const sg = str(g.id) ? skeleton.groups.get(g.id) : undefined;
+      if (sg) {
+        for (const k of ["label", "provider", "kind"]) {
+          if (sg[k] !== g[k]) add("error", "skeleton-mismatch", String(g.id), `Group "${String(g.id)}" must copy the skeleton exactly: ${k} is "${String(g[k])}" but the skeleton has "${String(sg[k])}"`);
+        }
+      } else if (str(g.id)) {
+        add("warning", "new-group", g.id, `Group "${g.id}" is not in the skeleton; only groups below skeleton level (such as subnets) may be added`);
+      }
+    }
+  }
+
+  for (const i of issues) console.log(`${i.severity} ${i.code} ${i.ref} ${i.message}`);
+  const errors = issues.filter((i) => i.severity === "error").length;
+  const warnings = issues.length - errors;
+  if (errors) {
+    console.log(`Fragment has problems: ${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"}. Fix every error and run check-fragment again.`);
+    return EXIT_INVALID;
+  }
+  console.log(`Fragment is valid${warnings ? ` (${warnings} warning${warnings === 1 ? "" : "s"})` : ""}.`);
   return 0;
 }
 
@@ -498,6 +671,11 @@ const commands: Record<string, Command> = {
     summary: "Merge specialist fragments into one validated diagram file",
     usage: "merge --out <diagram.json> --meta <meta.json> <fragment.json>... [--cache-dir <dir>]",
     run: merge,
+  },
+  "check-fragment": {
+    summary: "Check one specialist fragment (shape, ids, icons, references) before merging",
+    usage: "check-fragment <fragment.json> [--skeleton <skeleton.json>] [--cache-dir <dir>]",
+    run: checkFragment,
   },
   "setup-icons": {
     summary: "Download and prepare cloud provider icon packs",
@@ -531,7 +709,7 @@ export async function main(argv: string[]): Promise<number> {
     return await command.run(rest);
   } catch (err) {
     if (!(err instanceof UsageError)) throw err;
-    console.error(`${name}: ${err.message}\nUsage: cloud-architect ${command.usage}`);
+    console.error(err.oneLine ? `${name}: ${err.message}` : `${name}: ${err.message}\nUsage: cloud-architect ${command.usage}`);
     return EXIT_USAGE;
   }
 }

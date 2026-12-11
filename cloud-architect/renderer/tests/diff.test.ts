@@ -63,16 +63,35 @@ describe("diff command", () => {
       expect.arrayContaining([
         "+ node app-new",
         "- node app-db",
-        "~ node net-fw (label)",
-        "~ group net-hub (children, label)",
+        '~ node net-fw label: "Firewall" -> "Azure Firewall"',
+        '~ group net-hub label: "Hub" -> "Hub VNet"',
+        '~ group net-hub children: 1 -> 2 items, first difference at [1]: undefined -> "app-new"',
         "+ edge e99",
         "- edge e12",
-        "~ title",
+        '~ title: "T" -> "T2"',
         "+ risks: A new risk",
         "- assumptions: A1",
       ]),
     );
-    expect(r.out.length).toBe(9);
+    expect(r.out.length).toBe(10);
+  });
+
+  it("quotes ids with whitespace, reports list order changes, truncates long values and accepts a BOM", async () => {
+    const a = structuredClone(base) as Record<string, unknown>;
+    const b = structuredClone(base) as Record<string, unknown>;
+    a.assumptions = ["x", "y"];
+    b.assumptions = ["y", "x"];
+    (b.nodes as unknown[]).push({ id: "my node", label: "L".repeat(200), icon: "generic.server" });
+    const bomFile = file("\uFEFF" + JSON.stringify(b));
+    const r = await run(["diff", file(a), bomFile]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('+ node "my node"');
+    expect(r.out).toContain("~ assumptions: order changed");
+    const c = structuredClone(base) as typeof base;
+    c.nodes[0].label = "M".repeat(200);
+    const long = (await run(["diff", file(base), file(c)])).out.find((l) => l.startsWith("~ node app-db label"))!;
+    expect(long.length).toBeLessThan(140);
+    expect(long).toContain("...");
   });
 
   it("returns 2 for unreadable or invalid JSON and for wrong usage", async () => {

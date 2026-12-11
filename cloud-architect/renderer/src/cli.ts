@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { buildCatalog, defaultAliasesPath, type IconCatalog } from "./icons/catalog.js";
 import { defaultCacheDir, ensureIconPacks, IconSetupError, loadSources } from "./icons/fetch.js";
 import { diffDiagrams } from "./diff.js";
+import { folderSlug } from "./slug.js";
 import { layoutDiagram } from "./layout.js";
 import { renderSvg } from "./svg.js";
 import { validateDiagram, type Issue } from "./validate.js";
@@ -704,7 +705,19 @@ async function diff(args: string[]): Promise<number> {
   return 0;
 }
 
+async function slugCommand(args: string[]): Promise<number> {
+  const { positional } = parseArgs(args, []);
+  if (positional.length < 1) throw new UsageError('expected a title, e.g. slug "Contoso landing zone"');
+  console.log(folderSlug(positional.join(" ")));
+  return 0;
+}
+
 const commands: Record<string, Command> = {
+  slug: {
+    summary: "Print the ASCII folder slug for a diagram title (used for diagrams/<slug>/)",
+    usage: "slug <title>",
+    run: slugCommand,
+  },
   diff: {
     summary: "List the differences between two diagram JSON files (added, removed, changed)",
     usage: "diff <a.json> <b.json>",

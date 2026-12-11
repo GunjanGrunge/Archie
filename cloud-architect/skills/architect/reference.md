@@ -69,4 +69,11 @@ Azure (region ...), ...
 }
 ```
 
-To send an agent back, give it the same input as before plus a block: `Fix needed: <problem>. How: <fix>.` Keep the other fields unchanged so it rewrites its own `OUTPUT` file. When `fix` is for `network-topology` and adds a node, tell it which `knownNodes` the other agents rely on.
+To send an agent back (a `Fix needed:` block), give it the same input as before plus:
+
+```
+Fix needed: <problem>. How: <fix>.
+Your previous fragment is at OUTPUT: read it first and change only what the fix needs.
+```
+
+Keep the other fields unchanged so it rewrites its own `OUTPUT` file with stable IDs. When `fix` is for `network-topology` and adds a node, tell it which `knownNodes` the other agents rely on.

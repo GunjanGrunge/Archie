@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildCatalog, defaultAliasesPath, type IconCatalog } from "./icons/catalog.js";
 import { defaultCacheDir, ensureIconPacks, IconSetupError, loadSources } from "./icons/fetch.js";
+import { diffDiagrams } from "./diff.js";
 import { layoutDiagram } from "./layout.js";
 import { renderSvg } from "./svg.js";
 import { validateDiagram, type Issue } from "./validate.js";
@@ -686,7 +687,29 @@ async function checkFragment(args: string[]): Promise<number> {
   return 0;
 }
 
+async function diff(args: string[]): Promise<number> {
+  const { positional } = parseArgs(args, []);
+  if (positional.length !== 2) throw new UsageError("expected exactly two diagram files");
+  const a = readJson(positional[0]);
+  const b = readJson(positional[1]);
+  for (const r of [a, b]) {
+    if ("error" in r) {
+      console.error(r.error);
+      return EXIT_USAGE;
+    }
+  }
+  const lines = diffDiagrams((a as { value: unknown }).value, (b as { value: unknown }).value);
+  if (lines.length === 0) console.log("No differences.");
+  for (const l of lines) console.log(l);
+  return 0;
+}
+
 const commands: Record<string, Command> = {
+  diff: {
+    summary: "List the differences between two diagram JSON files (added, removed, changed)",
+    usage: "diff <a.json> <b.json>",
+    run: diff,
+  },
   render: {
     summary: "Render a diagram JSON file to png, jpeg, html or pptx",
     usage: "render <diagram.json> --out <dir> [--formats png,jpeg,html,pptx] [--cache-dir <dir>]",

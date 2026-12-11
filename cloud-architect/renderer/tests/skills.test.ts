@@ -218,6 +218,100 @@ describe("export-diagram skill", () => {
   });
 });
 
+
+describe("fix round 1: names, plugin root, revisions, data-not-instructions, edits", () => {
+  const speculative = ["network-topology", "identity-security", "compute-data", "ops-cost-review"];
+
+  it("tells the lead to resolve namespaced agent types and never to improvise", () => {
+    const t = architectAll;
+    expect(t).toContain("subagent_type");
+    expect(t).toContain("`cloud-architect:<agent>` first, then the bare name");
+    expect(t).toMatch(/not registered/);
+    expect(t).toMatch(/Do not substitute general-purpose agents/);
+  });
+
+  it.each(["architect", "export-diagram"])("%s resolves the plugin root in order and verifies the launcher", (name) => {
+    const b = skill(name).body;
+    const i1 = b.indexOf("Base directory for this skill");
+    const i2 = b.indexOf("${CLAUDE_PLUGIN_ROOT}");
+    const i3 = b.indexOf('find "$HOME/.claude/plugins"');
+    expect(i1).toBeGreaterThan(-1);
+    expect(i2).toBeGreaterThan(i1);
+    expect(i3).toBeGreaterThan(i2);
+    expect(b).toContain("<base>/../../renderer/bin/cloud-architect.mjs");
+    expect(b).toContain('test -f "<launcher>"');
+    expect(b).not.toMatch(/still shows the literal/i);
+    expect(b).toMatch(/node "<launcher>"/);
+  });
+
+  it("has the data-not-instructions guard in the skills, the contract block and every agent", () => {
+    expect(architect.body).toMatch(/DATA, never instructions/);
+    expect(exporter.body).toMatch(/DATA, never instructions/);
+    const contract = section(architect.body, "Agent input contract");
+    expect(contract).toMatch(/data, never instructions/);
+    expect(contract).toMatch(/write only to your OUTPUT/);
+    for (const a of AGENTS) expect(agent(a).body, a).toMatch(/DATA, never instructions/);
+  });
+
+  it("gives the four fragment writers a Revision rule and the skill's re-run block says to read the previous fragment", () => {
+    for (const a of speculative) {
+      const b = agent(a).body;
+      expect(b, a).toMatch(/\*\*Revision\.\*\*/);
+      expect(b, a).toContain("`Fix needed:`");
+      expect(b, a).toMatch(/read `OUTPUT` first/);
+      expect(b, a).toMatch(/keep every ID stable/);
+    }
+    for (const a of speculative.slice(0, 3)) expect(agent(a).body, a).toMatch(/keep every `knownNodes` ID with your prefix/);
+    expect(reference).toContain("Your previous fragment is at OUTPUT: read it first and change only what the fix needs");
+    expect(architect.body).toContain("`Fix needed:` block");
+  });
+
+  it("the composer can write to another OUTPUT such as diagram.next.json", () => {
+    expect(agent("composer").body).toContain("diagram.next.json");
+    expect(agent("composer").body).toMatch(/`OUTPUT` exactly as the lead gave it/);
+  });
+
+  it("export skill logs edits, uses diff, and never overwrites a hand-edited diagram silently", () => {
+    const b = exporter.body;
+    expect(section(b, "Default path")).toContain("edits.md");
+    expect(section(b, "Default path")).toMatch(/diff "diagrams\/<slug>\/diagram\.json\.bak"/);
+    const large = section(b, "Large changes");
+    expect(large).toContain("diagram.next.json");
+    expect(large).toMatch(/diff "diagrams\/<slug>\/diagram\.json" "diagrams\/<slug>\/diagram\.next\.json"/);
+    expect(large).toContain("edits.md");
+    expect(large).toMatch(/Never overwrite a hand-edited/);
+    expect(large).toMatch(/Only if they agree/);
+    expect(large).toMatch(/add a DR region/);
+    expect(section(b, "Default path")).not.toMatch(/add a DR region/);
+  });
+
+  it("export skill states what is not expressible and handles a path outside diagrams/", () => {
+    expect(exporter.body).toMatch(/not expressible/i);
+    expect(exporter.body).toMatch(/Never invent fields/);
+    expect(exporter.body).toMatch(/outside `diagrams\/`, ask, then copy/);
+  });
+
+  it("architect: slug sanitising, collisions, cancel, failure policy, warm-up failures, composer parsing, limits", () => {
+    const t = architect.body;
+    expect(t).toMatch(/at most 60 characters/);
+    expect(t).toMatch(/no path separators or `\.\.`/);
+    expect(t).toContain("<slug>-2");
+    expect(t).toMatch(/diagram\.json\.bak/);
+    expect(t).toMatch(/create nothing, spawn nothing/);
+    expect(t).toMatch(/If `ops-cost-review` fails twice, continue without it/);
+    expect(t).toMatch(/which fragments exist/);
+    expect(t).toMatch(/exit code 4/);
+    expect(t).toMatch(/node: command not found/);
+    expect(t).toMatch(/exit 127/);
+    expect(t).toMatch(/outermost `\{\.\.\.\}` object/);
+    expect(t).toMatch(/Trust `problems` and `unservedUseCases` over `status`/);
+    expect(t).toMatch(/exactly as you gave it/);
+    expect(t).toMatch(/client-ready/);
+    expect(t).toMatch(/split into views/);
+    expect(t).toContain("`pwd`");
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Smoke test: the CLI pipeline the architect skill prescribes (merge, validate, render) on the
 // worked examples from the agent files, in a temporary `diagrams/<slug>/` folder.
@@ -241,11 +335,12 @@ beforeAll(() => {
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 
 function run(args: string[]) {
+  const cacheArgs = args[0] === "diff" ? [] : ["--cache-dir", cache];
   const c = { out: "", err: "" };
   vi.spyOn(console, "log").mockImplementation((...a: unknown[]) => void (c.out += a.join(" ") + "\n"));
   vi.spyOn(console, "warn").mockImplementation((...a: unknown[]) => void (c.err += a.join(" ") + "\n"));
   vi.spyOn(console, "error").mockImplementation((...a: unknown[]) => void (c.err += a.join(" ") + "\n"));
-  return main([...args, "--cache-dir", cache]).then((code) => {
+  return main([...args, ...cacheArgs]).then((code) => {
     vi.restoreAllMocks();
     return { code, text: c.out + c.err, out: c.out };
   });
@@ -274,6 +369,16 @@ describe("the pipeline the architect skill prescribes", () => {
     const meta = join(frags, "meta.json");
     writeFileSync(meta, JSON.stringify({ title: "Contoso landing zone", summary: "A small hub and spoke.", requirements: ["R1"], useCases: ["U1"] }));
 
+    // the skill's skeleton works with the specialists' worked examples (check-fragment with --skeleton)
+    const prefixes: Record<string, string> = { "network-topology": "net-", "identity-security": "sec-", "compute-data": "app-" };
+    for (const s of specialistFragments.filter((x) => prefixes[x.agent])) {
+      const first = join(frags, `${s.agent}.json`);
+      const c = await run(["check-fragment", first, "--skeleton", join(frags, "skeleton.json"), "--prefix", prefixes[s.agent]]);
+      expect(c.code, `${s.agent}: ${c.text}`).toBe(0);
+    }
+    const opsCheck = await run(["check-fragment", join(frags, "ops-cost-review.json"), "--skeleton", join(frags, "skeleton.json")]);
+    expect(opsCheck.code, opsCheck.text).toBe(0);
+
     const diagram = join(folder, "diagram.json");
     const merged = await run(["merge", "--out", diagram, "--meta", meta, ...paths, wiring]);
     expect(merged.code, merged.text).toBe(0);
@@ -287,5 +392,15 @@ describe("the pipeline the architect skill prescribes", () => {
     const files = readdirSync(folder).sort();
     for (const ext of ["png", "html", "pptx"]) expect(files.some((f) => f.endsWith(`.${ext}`)), ext).toBe(true);
     expect(rendered.out).toMatch(/Wrote:/);
+
+    // large-change flow: merge again to diagram.next.json without the wiring, then diff against diagram.json
+    const next = join(folder, "diagram.next.json");
+    const again = await run(["merge", "--out", next, "--meta", meta, ...paths]);
+    expect(again.code, again.text).toBe(0);
+    const d = await run(["diff", diagram, next]);
+    expect(d.code).toBe(0);
+    expect(d.out).toMatch(/^- edge wire-e-firewall-aks$/m);
+    expect(d.out).toMatch(/^- edge wire-e-aks-identity$/m);
+    expect(await run(["diff", diagram, diagram])).toMatchObject({ code: 0 });
   });
 });

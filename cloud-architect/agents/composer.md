@@ -82,7 +82,7 @@ The specialists could not draw connections between their areas (internet to fire
 }
 ```
 
-6. Run `merge` again with ALL the phase-1 fragments (the originals, or the fixed copies if you made any) followed by `wiring.json`, same `--out`, same `--meta`. Handle the exit code as in phase 1. If it fails because of your wiring (for example an edge to a node that does not exist), correct `wiring.json` and run `merge` once more (the one re-run allowed for this phase). If it still fails, delete nothing, return the success report for phase 1 (the file from phase 1 is still at `OUTPUT`, because `merge` writes only on success) and say that the wiring failed and why.
+6. Run `merge` again with ALL the phase-1 fragments (the originals, or the fixed copies if you made any) followed by `wiring.json`, same `--out`, same `--meta`. Handle the exit code as in phase 1. If it fails because of your wiring (for example an edge to a node that does not exist), correct `wiring.json` and run `merge` once more (the one re-run allowed for this phase). If it still fails, delete nothing, return the report for phase 1 (the file from phase 1 is still at `OUTPUT`, because `merge` writes only on success), with `afterWiring` equal to `beforeWiring` and a `notes` entry saying that the wiring failed and why.
 7. Example of a wiring fragment, for the diagram built from the worked examples of the specialists (the firewall exists in the network fragment, the cluster in the compute fragment, the managed identity in the identity fragment):
 
 ```json
@@ -105,38 +105,53 @@ The specialists could not draw connections between their areas (internet to fire
 
 ## Reporting
 
-### Success
+Your final reply is ONE JSON object and nothing else (no code fence, no sentence before or after). It has the same seven keys in every case, success or failure, so the lead can parse it without branching on the shape:
 
-Return a short summary: the path of `OUTPUT`; `unservedUseCases` as a JSON list of `{ "useCase", "missing" }` (an empty list `[]` when every use case has an end-to-end path); the counts before wiring and after wiring (`N nodes, M groups, K edges`, as printed by `merge`); the wiring edges you added (ID and what each connects); the fixes you made (each with the fixed copy you wrote); and a note that the original fragment files were not changed. When you used fixed copies or `wiring.json`, say which files the lead must keep using if the diagram is rebuilt. If the merge produced `unknown-icon` or `unknown-key` warnings, the run is NOT clean: list each one as a problem in the structure below as well, with the owning agent, and say that `OUTPUT` was written but contains a generic shape for it.
+- `status`: `"ok"`, `"needs-fixes"` or `"failed"`.
+  - `ok`: `OUTPUT` was written, `problems` is empty and `unservedUseCases` is empty.
+  - `needs-fixes`: at least one specialist has to change something. This is the status whenever `problems` is not empty, which includes every unserved use case and every `unknown-icon` or `unknown-key` warning (`OUTPUT` may still have been written, with a generic shape for an unknown icon; `diagram` says so).
+  - `failed`: no usable diagram can be produced and no specialist can fix it: every problem is for `lead` (for example exit code 3, an unreadable fragment file, a missing `title`).
+- `diagram`: the path of `OUTPUT` when a diagram file exists there from this run, otherwise `null`.
+- `counts`: `{ "beforeWiring": { "nodes": N, "groups": M, "edges": K }, "afterWiring": { ... } }` as printed by `merge`, or `null` when no merge succeeded. When the wiring merge failed, `afterWiring` equals `beforeWiring`.
+- `warnings`: the other `merge` warning lines, copied verbatim as strings (anything that is not an `unknown-icon` or `unknown-key` warning, which are problems), `[]` when none.
+- `notes`: short strings for the lead: the wiring edges you added (ID and what each connects), the fixes you made (with the fixed copy you wrote), which files the lead must keep using if the diagram is rebuilt (`wiring.json`, fixed copies), and that the original fragment files were not changed.
+- `problems`: the list of `{ "agent", "problem", "fix" }` described below, `[]` when none.
+- `unservedUseCases`: a list of `{ "useCase", "missing" }`, `[]` when every use case has an end-to-end path. Every entry has a matching entry in `problems` for the owning specialist, so an unserved use case always makes the status `needs-fixes`.
 
-### Failure or problems to fix
-
-Return a structured list for the lead, in this JSON shape (and nothing else except one sentence saying what happened and whether a diagram file was written):
+Example, for a merge that wrote the diagram but found an unserved use case and an unknown icon:
 
 ```json report
 {
   "status": "needs-fixes",
-  "unservedUseCases": [
-    { "useCase": "An employee opens the order application", "missing": "a web entry point (application gateway) in front of the cluster" }
+  "diagram": "diagrams/contoso/diagram.json",
+  "counts": {
+    "beforeWiring": { "nodes": 10, "groups": 7, "edges": 6 },
+    "afterWiring": { "nodes": 10, "groups": 7, "edges": 8 }
+  },
+  "warnings": [],
+  "notes": [
+    "Wiring edges added: wire-e-firewall-aks (firewall to cluster), wire-e-aks-identity (cluster to managed identity).",
+    "Original fragment files were not changed; keep using wiring.json when the diagram is rebuilt."
   ],
   "problems": [
     {
-      "agent": "compute-data",
-      "problem": "Node app-aks conflicts with the same ID in identity-security: different icon (azure.kubernetes-service vs azure.container-instance).",
-      "fix": "Keep one definition: compute-data owns app-* IDs, so identity-security must remove app-aks from its fragment or rename its node with the sec- prefix."
+      "agent": "network-topology",
+      "problem": "no component serves use case An employee opens the order application (needs a web entry point in front of the cluster)",
+      "fix": "add a web entry point (application gateway) with id net-app-gateway between net-firewall and the cluster"
     },
     {
       "agent": "network-topology",
       "problem": "Node net-bastion uses icon azure.bastion-host, which is not in the catalog (merge printed: warning unknown-icon net-bastion).",
       "fix": "Look up the real ID with list-icons --provider azure --query bastion and use it; if there is no icon, use a neutral generic shape and add 'no official icon: Azure Bastion' to assumptions."
     }
+  ],
+  "unservedUseCases": [
+    { "useCase": "An employee opens the order application", "missing": "a web entry point (application gateway) in front of the cluster" }
   ]
 }
 ```
 
-Rules for the list:
-
-- `unservedUseCases` is always present, an empty array when there is none. Every entry in it has a matching entry in `problems` for the owning specialist.
+Rules for `problems`:
 
 - One entry per problem. `agent` is exactly one of `network-topology`, `identity-security`, `compute-data`, `ops-cost-review`, or `lead` when the problem is in the lead's input (for example a missing `title`) or in the tool setup (exit code 3).
 - `problem` states what is wrong, with the IDs and the files or agents involved, quoting what `merge` printed. `fix` states what the agent should change, concretely enough to act on without asking you (which ID to rename or remove, which node to add, which `list-icons` query to run).

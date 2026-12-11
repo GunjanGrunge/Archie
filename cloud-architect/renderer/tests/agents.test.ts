@@ -270,7 +270,14 @@ describe("worked examples in the prompts", () => {
     const r = await mergeAll([...examples.map((e) => e.fragment), unserved]);
     expect(r.code, r.text).toBe(0);
     const report = JSON.parse(load("composer").body.match(/```json report\r?\n([\s\S]*?)```/)![1]);
+    expect(Object.keys(report).sort()).toEqual(["counts", "diagram", "notes", "problems", "status", "unservedUseCases", "warnings"]);
+    expect(["ok", "needs-fixes", "failed"]).toContain(report.status);
     expect(report.status).toBe("needs-fixes");
+    expect(Object.keys(report.counts).sort()).toEqual(["afterWiring", "beforeWiring"]);
+    // every unserved use case has a matching problem for the owning specialist
+    for (const u of report.unservedUseCases as { useCase: string }[]) {
+      expect(report.problems.some((p: { problem: string }) => p.problem.includes(u.useCase)), u.useCase).toBe(true);
+    }
     expect(Array.isArray(report.unservedUseCases)).toBe(true);
     expect(Object.keys(report.unservedUseCases[0]).sort()).toEqual(["missing", "useCase"]);
     for (const p of report.problems) expect(Object.keys(p).sort()).toEqual(["agent", "fix", "problem"]);

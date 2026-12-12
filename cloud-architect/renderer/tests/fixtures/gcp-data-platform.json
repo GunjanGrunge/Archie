@@ -46,13 +46,13 @@
       "id": "cloud-iam",
       "label": "Cloud IAM",
       "icon": "gcp.identity-and-access-management",
-      "note": "Grants people and services only the roles they need on folders and projects, using groups from Cloud Identity."
+      "note": "Grants people and services only the roles they need on folders and projects, using groups from Cloud Identity; it applies to every resource without a drawn connection."
     },
     {
       "id": "org-policy",
       "label": "Organization policies",
       "icon": "generic.security",
-      "note": "Organization-wide rules such as allowed regions, no public buckets and mandatory customer-managed keys."
+      "note": "Organization-wide rules such as allowed regions, no public buckets and mandatory customer-managed keys; they apply to every project without a drawn connection."
     },
     {
       "id": "scc",
@@ -334,7 +334,7 @@
       "id": "e-fw-interconnect",
       "from": "onprem-fw",
       "to": "interconnect",
-      "label": "VLAN attachment"
+      "label": "Private connectivity"
     },
     {
       "id": "e-interconnect-router",
@@ -346,7 +346,7 @@
       "id": "e-router-psc",
       "from": "router",
       "to": "psc",
-      "label": "Private routes"
+      "label": "Routes to endpoint"
     },
     {
       "id": "e-psc-pubsub",
@@ -399,9 +399,9 @@
       "style": "dashed"
     },
     {
-      "id": "e-bq-looker",
-      "from": "bigquery",
-      "to": "looker",
+      "id": "e-looker-bq",
+      "from": "looker",
+      "to": "bigquery",
       "label": "SQL queries"
     },
     {
@@ -411,16 +411,16 @@
       "label": "HTTPS"
     },
     {
-      "id": "e-bq-run",
-      "from": "bigquery",
-      "to": "cloud-run",
+      "id": "e-run-bq",
+      "from": "cloud-run",
+      "to": "bigquery",
       "label": "Reads aggregates"
     },
     {
-      "id": "e-bq-gke",
-      "from": "bigquery",
-      "to": "gke",
-      "label": "Training data"
+      "id": "e-gke-bq",
+      "from": "gke",
+      "to": "bigquery",
+      "label": "Reads training data"
     },
     {
       "id": "e-gke-archive",
@@ -463,45 +463,31 @@
       "style": "dashed"
     },
     {
-      "id": "e-iam-bq",
-      "from": "cloud-iam",
-      "to": "bigquery",
-      "label": "Access control",
-      "style": "dashed"
-    },
-    {
-      "id": "e-orgpolicy-kms",
-      "from": "org-policy",
-      "to": "kms",
-      "label": "Requires customer-managed keys",
-      "style": "dashed"
-    },
-    {
-      "id": "e-kms-bq",
-      "from": "kms",
-      "to": "bigquery",
-      "label": "Encrypts datasets",
-      "style": "dashed"
-    },
-    {
-      "id": "e-secrets-composer",
-      "from": "secret-manager",
-      "to": "composer",
-      "label": "Connection secrets",
-      "style": "dashed"
-    },
-    {
-      "id": "e-bq-logging",
+      "id": "e-bq-kms",
       "from": "bigquery",
+      "to": "kms",
+      "label": "Uses CMEK key",
+      "style": "dashed"
+    },
+    {
+      "id": "e-composer-secrets",
+      "from": "composer",
+      "to": "secret-manager",
+      "label": "Reads secrets",
+      "style": "dashed"
+    },
+    {
+      "id": "e-dataflow-logging",
+      "from": "dataflow",
       "to": "logging",
-      "label": "Audit logs",
+      "label": "Pipeline logs",
       "style": "dashed"
     },
     {
       "id": "e-logging-scc",
       "from": "logging",
       "to": "scc",
-      "label": "Logs analysed",
+      "label": "Audit logs",
       "style": "dashed"
     },
     {

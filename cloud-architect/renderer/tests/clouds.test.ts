@@ -288,7 +288,8 @@ describe.each(SPECIALISTS)("%s: provider patterns", (name) => {
   it("restricts icons to the skeleton's providers and keeps multi-cloud resources in their provider's groups", () => {
     expect(s).toMatch(/skeleton'?s? providers|providers? (named )?in the skeleton|providers in the skeleton/i);
     expect(s).toMatch(/list-icons/);
-    expect(s).toMatch(/labelled edges?|labelled edge/i);
+    if (name === "ops-cost-review") expect(s).toMatch(/emit no edges/);
+    else expect(s).toMatch(/labelled edges?/i);
   });
 
   it("has no price numbers in the section", () => {
@@ -424,5 +425,149 @@ describe("reference.md: AWS, GCP and multi-cloud skeletons and network fragments
     const nodeIds = new Set(diagram.nodes.map((x) => x.id));
     for (const k of sk.knownNodes) expect(nodeIds.has(k.id), k.id).toBe(true);
     for (const g of sk.groups) expect(diagram.groups.some((x) => x.id === g.id), g.id).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Fix round 1: arrow direction, truthful relationships, one vocabulary, ambiguous names
+
+const ALL_FIXTURES = ["azure-landing-zone", ...FIXTURES] as const;
+const allDiagrams = Object.fromEntries(ALL_FIXTURES.map((f) => [f, load(f)])) as Record<(typeof ALL_FIXTURES)[number], Diagram>;
+const STORE_ICON = /bigquery|bucket|simple-storage|cloud-storage|storage-account|database|sql|rds|dynamodb|redis|elasticache|key-vault|key-management|secret|queue|pubsub|cosmos|cache/;
+// An initiator-style label must not leave a data store or key store (the store is the server, not the client).
+const INITIATOR_LABEL = /^(reads|queries|sql queries|calls|connects|pulls|fetches|signs? in)\b/i;
+
+describe.each(ALL_FIXTURES)("arrow direction in %s", (name) => {
+  const d = allDiagrams[name];
+  const icon = new Map(d.nodes.map((x) => [x.id, x.icon]));
+  it("initiator labels never start at a store or key service", () => {
+    for (const e of d.edges) {
+      if (INITIATOR_LABEL.test(e.label ?? "")) expect(STORE_ICON.test(icon.get(e.from)!), `${e.id}: ${e.from} -> ${e.to} (${e.label})`).toBe(false);
+    }
+  });
+  it("edge labels are short enough not to be clipped", () => {
+    for (const e of d.edges) expect((e.label ?? "").length, e.id).toBeLessThanOrEqual(30);
+  });
+});
+
+function parentMap(d: Diagram) {
+  const parent = new Map<string, string>();
+  for (const g of d.groups) for (const c of g.children) parent.set(c, g.id);
+  const byId = new Map(d.groups.map((g) => [g.id, g]));
+  const ancestors = (id: string) => {
+    const out: Diagram["groups"] = [];
+    for (let p = parent.get(id); p; p = parent.get(p)) out.push(byId.get(p)!);
+    return out;
+  };
+  return { ancestors };
+}
+
+describe("truthful relationships", () => {
+  it("AWS: the database key lives in the database's account, and a public ALB has an internet gateway in its VPC", () => {
+    const d = fixtures["aws-three-tier"];
+    const { ancestors } = parentMap(d);
+    const account = (id: string) => ancestors(id).find((g) => g.kind === "account")?.id;
+    for (const e of d.edges.filter((x) => /key/i.test(x.label ?? ""))) expect(account(e.from), e.id).toBe(account(e.to));
+    const alb = d.nodes.find((x) => x.icon.includes("application-load-balancer"))!;
+    const vpc = ancestors(alb.id).find((g) => g.kind === "vpc")!;
+    const inside = (g: Diagram["groups"][number]): string[] =>
+      g.children.flatMap((c) => {
+        const sub = d.groups.find((x) => x.id === c);
+        return sub ? inside(sub) : [c];
+      });
+    expect(inside(vpc).some((id) => d.nodes.find((x) => x.id === id)?.icon === "aws.vpc-internet-gateway")).toBe(true);
+  });
+
+  it("AWS: Direct Connect, VPN and Transit Gateway are not VPC resources", () => {
+    for (const f of ["aws-three-tier", "multicloud-hybrid"] as const) {
+      const d = fixtures[f];
+      const { ancestors } = parentMap(d);
+      for (const x of d.nodes.filter((n2) => ["aws.direct-connect", "aws.site-to-site-vpn", "aws.transit-gateway"].includes(n2.icon))) {
+        expect(ancestors(x.id).some((g) => g.kind === "vpc"), `${f}: ${x.id}`).toBe(false);
+      }
+    }
+  });
+
+  it("multi-cloud: ExpressRoute circuit, an AWS management account, Interconnect ends at a router, no VLAN labels", () => {
+    const d = fixtures["multicloud-hybrid"];
+    const { ancestors } = parentMap(d);
+    expect(d.nodes.some((x) => x.icon === "azure.expressroute-circuit")).toBe(true);
+    const idc = d.nodes.find((x) => x.icon === "aws.iam-identity-center")!;
+    expect(ancestors(idc.id)[0].kind).toBe("account");
+    expect(ancestors(idc.id)[0].label).toMatch(/management/i);
+    for (const dd of [d, fixtures["gcp-data-platform"]]) {
+      const iconOf = new Map(dd.nodes.map((x) => [x.id, x.icon]));
+      const ic = dd.nodes.filter((x) => x.icon === "gcp.cloud-interconnect").map((x) => x.id);
+      expect(ic.length).toBeGreaterThan(0);
+      for (const e of dd.edges.filter((x) => ic.includes(x.from))) expect(iconOf.get(e.to), e.id).toBe("gcp.cloud-router");
+      for (const e of dd.edges) expect(e.label ?? "", e.id).not.toMatch(/VLAN/);
+    }
+  });
+});
+
+describe("prompts: ownership of cross-cloud edges, arrow direction, one kind vocabulary", () => {
+  const bodies = Object.fromEntries([...SPECIALISTS, "composer"].map((a) => [a, agentBody(a)]));
+  const multi = (a: string) => bodies[a].match(/^- \*\*Multi-cloud\.\*\*.*$/m)?.[0] ?? "";
+
+  it("each specialist's multi-cloud line states what it owns, consistently", () => {
+    expect(multi("network-topology")).toMatch(/own the cross-cloud NETWORK links/);
+    expect(multi("network-topology")).not.toMatch(/other specialists never connect clouds/);
+    expect(multi("identity-security")).toMatch(/own the cross-cloud IDENTITY edges/);
+    expect(multi("compute-data")).toMatch(/cross-cloud DATA edges/);
+    expect(multi("ops-cost-review")).toMatch(/You emit no edges/);
+    expect(multi("ops-cost-review")).not.toMatch(/labelled edges between/);
+    expect(bodies["composer"]).toMatch(/cross-cloud log-forwarding edges between existing monitoring nodes only/);
+  });
+
+  it("the arrow-direction rule is in the three edge-drawing specialists, the composer and reference.md", () => {
+    for (const a of ["network-topology", "identity-security", "compute-data"]) expect(bodies[a], a).toMatch(/\*\*Arrow direction\.\*\* The arrow points from the party that initiates/);
+    expect(bodies["composer"]).toMatch(/Arrow direction: from the party that initiates/);
+    expect(reference).toMatch(/## Arrow direction/);
+    expect(reference).toMatch(/follows the data flow/);
+  });
+
+  it("every kind in the reference.md vocabulary appears in the specialists' kind lines", () => {
+    const text = SPECIALISTS.map((a) => bodies[a].split("\n").filter((l) => /^- \*\*Group kinds\.\*\*/.test(l)).join("\n")).join("\n");
+    for (const [p, kinds] of Object.entries(vocabulary())) for (const k of kinds) expect(text, `${p}/${k}`).toContain("`" + k + "`");
+  });
+
+  it("compute-data rule 4 has no Azure-specific example", () => {
+    expect(bodies["compute-data"].match(/^4\. \*\*Client-friendly notes\.\*\*.*$/m)![0]).not.toMatch(/AKS|Azure/);
+  });
+});
+
+describe.skipIf(!HAVE_REAL)("names: no cross-vendor ambiguity (REAL packs)", () => {
+  const catalog = buildCatalog(REAL_CACHE, defaultAliasesPath());
+  const official = catalog.list().filter((e) => ["azure", "aws", "gcp"].includes(e.provider));
+  const forms = (e: { id: string; label: string }) => new Set([norm(e.label), norm(e.id.slice(e.id.indexOf(".") + 1).replace(/-/g, " "))]);
+
+  it("no vendor name is the exact name of an icon of a different provider", () => {
+    for (const p of ["azure", "aws", "gcp"]) {
+      for (const [name, id] of Object.entries(aliasFile[p])) {
+        for (const e of official.filter((x) => x.provider !== p)) expect(forms(e).has(norm(name)), `${p}: "${name}" -> ${id} is also ${e.id}`).toBe(false);
+      }
+    }
+  });
+
+  it("a name never points away from the same-provider icon that carries exactly that label", () => {
+    for (const p of ["azure", "aws", "gcp"]) {
+      for (const [name, id] of Object.entries(aliasFile[p])) {
+        const exact = official.filter((e) => e.provider === p && (norm(e.label) === norm(name) || norm(e.label) === norm(name) + "s"));
+        if (exact.length) expect(exact.map((e) => e.id), `${p}: "${name}"`).toContain(id);
+      }
+    }
+  });
+
+  it("popular bare names resolve to the official icon", () => {
+    const want: Record<string, string> = {
+      "Event Hubs": "azure.event-hub", "Event Grid": "azure.event-grid-topic", "Logic Apps": "azure.logic-app", "Data Factory": "azure.data-factory",
+      "Log Analytics": "azure.log-analytics-workspace", "Private Link": "azure.private-link", "Traffic Manager": "azure.traffic-manager-profile", "VPN Gateway": "azure.virtual-network-gateway",
+      Cognito: "aws.cognito", Athena: "aws.athena", EventBridge: "aws.eventbridge", Kinesis: "aws.kinesis", Redshift: "aws.redshift", OpenSearch: "aws.opensearch-service",
+      ElastiCache: "aws.elasticache", EFS: "aws.efs", SageMaker: "aws.sagemaker", Bedrock: "aws.bedrock", "NAT Gateway": "aws.vpc-nat-gateway", "Internet Gateway": "aws.vpc-internet-gateway",
+      "VPC endpoint": "aws.vpc-endpoints", PrivateLink: "aws.privatelink", "IAM Identity Center": "aws.iam-identity-center", "AWS KMS": "aws.key-management-service",
+      "Azure Machine Learning": "azure.azure-machine-learning", "Google Kubernetes Engine": "gcp.google-kubernetes-engine",
+    };
+    for (const [name, id] of Object.entries(want)) expect(catalog.resolve(name)?.id, name).toBe(id);
+    for (const gone of ["Key Management Service", "Identity and Access Management", "Pubsub", "WAF"]) expect(catalog.resolve(gone), gone).toBeUndefined();
   });
 });

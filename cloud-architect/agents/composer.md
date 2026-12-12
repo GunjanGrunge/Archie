@@ -57,7 +57,8 @@ The specialists could not draw connections between their areas (internet to fire
    - ONLY add edges between nodes that already exist in the merged diagram. Never add nodes or groups, never delete or change anything that exists, never duplicate an edge that exists.
    - Edge IDs start with `wire-` (for example `wire-e-firewall-aks`), lowercase kebab-case, unique.
    - Every edge has a `label` with the protocol or purpose (`HTTPS 443`, `Reads secrets`). Use `"style": "dashed"` for management, monitoring, identity and asynchronous flows; leave it out for the main data path.
-   - Direct the edge the way the traffic or the request flows.
+   - Arrow direction: from the party that initiates the call or request (client or consumer) to the one that serves it; for event and data pipelines (log and telemetry shipping, replication, backup) follow the data flow.
+   - In a multi-cloud diagram you may add cross-cloud log-forwarding edges between existing monitoring nodes only; never add network links, federation or data edges between clouds (their owners draw those; report a missing one as a problem for that agent).
    - Do not connect for the sake of connecting: no edge unless a requirement or use case, or plain architecture sense, calls for it. A diagram with too many lines is worse than one with a missing minor line.
    - Valid JSON only: no code fence, no comments, no trailing commas.
 5. **A use case that needs a node that does not exist.** If the end-to-end path of a use case needs a component that no fragment created (no database, no ingress, no identity service, ...), do NOT add that node. Instead:

@@ -42,6 +42,10 @@ Group `kind` is a label only (the renderer colours groups by `provider`, never b
 
 Landing zone shape per provider: Azure is a management group tree with connectivity, identity, management and application subscriptions (hub-and-spoke VNets); AWS is an organization with OUs (security, infrastructure, workloads) and accounts (management, security tooling, log archive, shared network, workload) with a Transit Gateway hub; GCP is an organization with folders and projects (shared services, a networking host project with a Shared VPC, workload projects). For multi-cloud, give each provider its own top-level group tree with its own `provider`, add an `onprem` group for the datacenter, and join them only with labelled edges between the provider-side gateway nodes (`net-` known nodes).
 
+## Arrow direction
+
+One convention for every edge in every fragment: the arrow points from the party that initiates the call or request (client or consumer) to the one that serves it (server or service), for example `Looker -> BigQuery` (SQL queries), `Application -> Key Vault` (reads secrets), `Cloud Run -> BigQuery` (reads aggregates). For event and data pipelines (Pub/Sub -> Dataflow -> BigQuery, log and telemetry shipping, replication, backup) the arrow follows the data flow. The label names the protocol or purpose. Cross-cloud edges have one owner each: network-topology the network links (VPN, Interconnect, ExpressRoute, Direct Connect), identity-security the identity edges (federation, SCIM, single sign-on), compute-data the data edges the use cases need; ops-cost-review emits no edges, and the composer's wiring pass may add log-forwarding edges between existing nodes only.
+
 ## Skeleton examples for AWS, GCP and multi-cloud
 
 AWS (the `az` groups are filled by the specialists; network-topology adds subnets below them or beside them):
@@ -212,9 +216,9 @@ Multi-cloud (three providers side by side; the cross-cloud links are `net-` know
     {"id": "tenant", "label": "Contoso Entra tenant", "provider": "azure", "kind": "tenant", "children": ["sub-connectivity"]},
     {"id": "sub-connectivity", "label": "Connectivity subscription", "provider": "azure", "kind": "subscription", "children": ["vnet-hub"]},
     {"id": "vnet-hub", "label": "Hub VNet 10.0.0.0/16", "provider": "azure", "kind": "vnet", "children": []},
-    {"id": "org-aws", "label": "Contoso AWS Organization", "provider": "aws", "kind": "organization", "children": ["acct-network"]},
-    {"id": "acct-network", "label": "Shared network account", "provider": "aws", "kind": "account", "children": ["vpc-hub"]},
-    {"id": "vpc-hub", "label": "Hub VPC 10.20.0.0/20", "provider": "aws", "kind": "vpc", "children": []},
+    {"id": "org-aws", "label": "Contoso AWS Organization", "provider": "aws", "kind": "organization", "children": ["acct-management", "acct-network"]},
+    {"id": "acct-management", "label": "Management account", "provider": "aws", "kind": "account", "children": []},
+    {"id": "acct-network", "label": "Shared network account", "provider": "aws", "kind": "account", "children": []},
     {"id": "org-gcp", "label": "contoso.com Organization", "provider": "gcp", "kind": "organization", "children": ["proj-analytics"]},
     {"id": "proj-analytics", "label": "Analytics project", "provider": "gcp", "kind": "project", "children": []},
     {"id": "onprem-dc", "label": "Contoso datacenter", "provider": "onprem", "kind": "datacenter", "children": []}
@@ -223,7 +227,7 @@ Multi-cloud (three providers side by side; the cross-cloud links are `net-` know
     {"id": "net-users", "label": "Users"},
     {"id": "net-internet", "label": "Internet"},
     {"id": "net-onprem-firewall", "label": "Datacenter firewall"},
-    {"id": "net-az-expressroute-gateway", "label": "ExpressRoute gateway"},
+    {"id": "net-az-expressroute-circuit", "label": "ExpressRoute circuit"},
     {"id": "net-az-vpn-gateway", "label": "Azure VPN gateway"},
     {"id": "net-aws-direct-connect", "label": "AWS Direct Connect"},
     {"id": "net-aws-vpn", "label": "AWS Site-to-Site VPN"},
@@ -234,7 +238,7 @@ Multi-cloud (three providers side by side; the cross-cloud links are `net-` know
 }
 ```
 
-Link rule for such a diagram: `net-az-vpn-gateway` to `net-aws-vpn` is an edge labelled `IPsec VPN`; `net-onprem-firewall` to `net-az-expressroute-gateway` is labelled `ExpressRoute`; a shared identity is an edge `sec-entra-id` to `sec-aws-identity-center` labelled `SAML federation and SCIM`.
+Link rule for such a diagram: `net-az-vpn-gateway` to `net-aws-vpn` is an edge labelled `IPsec VPN`; `net-onprem-firewall` to `net-az-expressroute-circuit` is labelled `ExpressRoute` (Direct Connect and the AWS VPN attach to the shared network account, not to a VPC); a shared identity is an edge `sec-entra-id` to `sec-aws-identity-center` labelled `SAML federation and SCIM`.
 
 ## requirements.md
 

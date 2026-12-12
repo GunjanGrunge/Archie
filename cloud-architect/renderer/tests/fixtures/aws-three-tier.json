@@ -80,9 +80,21 @@
     },
     {
       "id": "kms",
-      "label": "AWS KMS keys",
+      "label": "Log archive KMS key",
       "icon": "aws.key-management-service",
-      "note": "Holds the encryption keys that protect the database, the buckets and the logs."
+      "note": "Holds the customer-managed key that encrypts the audit logs, owned by the security team."
+    },
+    {
+      "id": "kms-workload",
+      "label": "Workload KMS key",
+      "icon": "aws.key-management-service",
+      "note": "Customer-managed key in the workload account that encrypts the orders database and the static bucket."
+    },
+    {
+      "id": "igw-prod",
+      "label": "Internet gateway",
+      "icon": "aws.vpc-internet-gateway",
+      "note": "Lets CloudFront reach the load balancer in the public subnets; nothing else in the VPC has a public address."
     },
     {
       "id": "cloudtrail",
@@ -262,8 +274,7 @@
       "kind": "account",
       "children": [
         "guardduty",
-        "security-hub",
-        "kms"
+        "security-hub"
       ],
       "note": "Delegated administrator for security services."
     },
@@ -275,7 +286,8 @@
       "children": [
         "cloudtrail",
         "config",
-        "log-bucket"
+        "log-bucket",
+        "kms"
       ],
       "note": "Read-only account that keeps the audit trail."
     },
@@ -333,14 +345,25 @@
         "route53",
         "cloudfront",
         "waf",
-        "static-bucket",
         "vpc-prod",
+        "regional"
+      ],
+      "note": "Runs the web shop."
+    },
+    {
+      "id": "regional",
+      "label": "Regional services (eu-west-1)",
+      "provider": "aws",
+      "kind": "region",
+      "children": [
+        "static-bucket",
         "secrets",
         "cloudwatch",
         "sns",
-        "backup"
+        "backup",
+        "kms-workload"
       ],
-      "note": "Runs the web shop."
+      "note": "Managed services that live outside the VPC but in the same region."
     },
     {
       "id": "vpc-prod",
@@ -348,6 +371,7 @@
       "provider": "aws",
       "kind": "vpc",
       "children": [
+        "igw-prod",
         "snet-public",
         "snet-private",
         "snet-data"
@@ -431,10 +455,16 @@
       "label": "Static assets"
     },
     {
-      "id": "e-cloudfront-alb",
+      "id": "e-cloudfront-igw",
       "from": "cloudfront",
-      "to": "alb",
+      "to": "igw-prod",
       "label": "HTTPS to origin"
+    },
+    {
+      "id": "e-igw-alb",
+      "from": "igw-prod",
+      "to": "alb",
+      "label": "Public subnet route"
     },
     {
       "id": "e-alb-ecs",
@@ -567,10 +597,17 @@
       "label": "Configuration snapshots"
     },
     {
-      "id": "e-kms-rds",
-      "from": "kms",
-      "to": "rds",
-      "label": "Encrypts data at rest",
+      "id": "e-rds-kms",
+      "from": "rds",
+      "to": "kms-workload",
+      "label": "Uses key",
+      "style": "dashed"
+    },
+    {
+      "id": "e-log-kms",
+      "from": "log-bucket",
+      "to": "kms",
+      "label": "Encrypts logs",
       "style": "dashed"
     },
     {
@@ -600,6 +637,7 @@
     "AWS Control Tower sets up the landing zone, so the account and OU structure follows its recommended layout.",
     "The application is already packaged as containers and runs on ECS with Fargate rather than on servers managed by Contoso.",
     "A single Direct Connect circuit with a VPN as backup is enough for the first phase.",
+    "Subnets are drawn as tier groups that span both Availability Zones (each tier has one subnet per zone) to keep the picture readable; the zone of each component is stated in its note or label.",
     "no official icon: Service control policies (shown with a neutral security shape)"
   ],
   "risks": [

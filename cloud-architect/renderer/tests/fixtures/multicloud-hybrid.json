@@ -42,10 +42,10 @@
       "note": "The company directory and the single source of identities for every cloud."
     },
     {
-      "id": "az-er-gw",
-      "label": "ExpressRoute gateway",
-      "icon": "azure.virtual-network-gateway",
-      "note": "Ends the private ExpressRoute circuit from the datacenter inside the Azure hub network."
+      "id": "az-er-circuit",
+      "label": "ExpressRoute circuit",
+      "icon": "azure.expressroute-circuit",
+      "note": "The private circuit from the datacenter to Azure, which ends in the hub network through an ExpressRoute gateway."
     },
     {
       "id": "az-vpn-gw",
@@ -156,6 +156,18 @@
       "note": "A private connection from the datacenter straight into the analytics project."
     },
     {
+      "id": "gcp-router",
+      "label": "Cloud Router",
+      "icon": "gcp.cloud-router",
+      "note": "Exchanges routes with the datacenter over BGP so the analytics network learns the datacenter ranges."
+    },
+    {
+      "id": "gcp-psc",
+      "label": "Private Service Connect",
+      "icon": "gcp.private-service-connect",
+      "note": "Gives the datacenter a private address for Cloud Storage so files never cross the public internet."
+    },
+    {
       "id": "gcs",
       "label": "Landing bucket",
       "icon": "gcp.cloud-storage",
@@ -211,6 +223,7 @@
       "provider": "azure",
       "kind": "subscription",
       "children": [
+        "az-er-circuit",
         "vnet-hub"
       ],
       "note": "Owns the hub network."
@@ -221,7 +234,6 @@
       "provider": "azure",
       "kind": "vnet",
       "children": [
-        "az-er-gw",
         "az-vpn-gw",
         "az-firewall"
       ],
@@ -266,11 +278,21 @@
       "provider": "aws",
       "kind": "organization",
       "children": [
-        "identity-center",
+        "acct-aws-mgmt",
         "acct-aws-net",
         "acct-aws-app"
       ],
       "note": "Holds the AWS accounts."
+    },
+    {
+      "id": "acct-aws-mgmt",
+      "label": "Management account",
+      "provider": "aws",
+      "kind": "account",
+      "children": [
+        "identity-center"
+      ],
+      "note": "Used only to manage the organization and single sign-on."
     },
     {
       "id": "acct-aws-net",
@@ -278,21 +300,11 @@
       "provider": "aws",
       "kind": "account",
       "children": [
-        "vpc-aws-hub"
-      ],
-      "note": "Owns the hybrid and cross-cloud links."
-    },
-    {
-      "id": "vpc-aws-hub",
-      "label": "Hub VPC 10.20.0.0/20",
-      "provider": "aws",
-      "kind": "vpc",
-      "children": [
         "aws-dx",
         "aws-vpn",
         "aws-tgw"
       ],
-      "note": "The network that all links attach to."
+      "note": "Owns the Transit Gateway and the hybrid and cross-cloud links."
     },
     {
       "id": "acct-aws-app",
@@ -349,7 +361,9 @@
       "kind": "vpc",
       "children": [
         "gcp-vpn",
-        "gcp-interconnect"
+        "gcp-interconnect",
+        "gcp-router",
+        "gcp-psc"
       ],
       "note": "Network for the hybrid links."
     }
@@ -382,7 +396,7 @@
     {
       "id": "e-fw-er",
       "from": "onprem-fw",
-      "to": "az-er-gw",
+      "to": "az-er-circuit",
       "label": "ExpressRoute"
     },
     {
@@ -399,7 +413,7 @@
     },
     {
       "id": "e-er-fw",
-      "from": "az-er-gw",
+      "from": "az-er-circuit",
       "to": "az-firewall",
       "label": "Inspected traffic"
     },
@@ -472,10 +486,22 @@
       "style": "dashed"
     },
     {
-      "id": "e-ic-bq",
+      "id": "e-ic-router",
       "from": "gcp-interconnect",
-      "to": "bigquery",
-      "label": "Private ingest"
+      "to": "gcp-router",
+      "label": "BGP routes"
+    },
+    {
+      "id": "e-router-psc",
+      "from": "gcp-router",
+      "to": "gcp-psc",
+      "label": "Routes to endpoint"
+    },
+    {
+      "id": "e-psc-gcs",
+      "from": "gcp-psc",
+      "to": "gcs",
+      "label": "Private file upload"
     },
     {
       "id": "e-gcs-bq",
@@ -485,9 +511,9 @@
       "style": "dashed"
     },
     {
-      "id": "e-bq-looker",
-      "from": "bigquery",
-      "to": "looker",
+      "id": "e-looker-bq",
+      "from": "looker",
+      "to": "bigquery",
       "label": "SQL queries"
     },
     {

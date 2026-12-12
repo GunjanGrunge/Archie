@@ -1,0 +1,630 @@
+{
+  "schemaVersion": 1,
+  "title": "Contoso AWS Three-Tier Web Shop",
+  "summary": "A three-tier web shop for Contoso on AWS: CloudFront and WAF in front, containers on ECS Fargate behind an Application Load Balancer, and a Multi-AZ PostgreSQL database, running in a production account of an AWS Organization with a management account, security and log archive accounts, and a shared network account whose Transit Gateway links the workload, a central egress firewall and the Contoso datacenter.",
+  "requirements": [
+    "Serve the public web shop to customers across Europe with low latency and no single point of failure in one Availability Zone.",
+    "Keep the orders database private and encrypted, reachable only from the application tier.",
+    "Connect privately to the existing Contoso datacenter, which still hosts the ERP system.",
+    "Inspect and log all traffic that leaves for the internet from one central place.",
+    "Keep every API call and configuration change in a write-once audit trail owned by the security team.",
+    "Let staff sign in once with their company identity and receive only the access their role needs."
+  ],
+  "useCases": [
+    "A customer opens the shop, searches products and places an order over HTTPS.",
+    "The shop sends a new order to the ERP system in the datacenter over the private link.",
+    "An administrator signs in through single sign-on and deploys a new container version.",
+    "The security team reviews a GuardDuty finding in Security Hub and checks the CloudTrail record.",
+    "An Availability Zone fails and the shop keeps serving from the other one."
+  ],
+  "nodes": [
+    {
+      "id": "customers",
+      "label": "Customers",
+      "icon": "generic.user",
+      "note": "External customers who browse and order through the public web shop."
+    },
+    {
+      "id": "internet",
+      "label": "Internet",
+      "icon": "generic.internet",
+      "note": "The public internet, reached only through CloudFront on the way in and the egress firewall on the way out."
+    },
+    {
+      "id": "admins",
+      "label": "Platform admins",
+      "icon": "generic.user",
+      "note": "The platform and security engineers who sign in to the AWS accounts through single sign-on."
+    },
+    {
+      "id": "onprem-dc",
+      "label": "Contoso datacenter",
+      "icon": "onprem.datacenter",
+      "note": "The existing datacenter with the order and ERP systems that the shop still talks to."
+    },
+    {
+      "id": "organizations",
+      "label": "AWS Organizations",
+      "icon": "aws.organizations",
+      "note": "Groups all accounts under one organization so guardrails and billing are managed centrally."
+    },
+    {
+      "id": "control-tower",
+      "label": "AWS Control Tower",
+      "icon": "aws.control-tower",
+      "note": "Sets up the landing zone and creates new accounts with the standard baseline already applied."
+    },
+    {
+      "id": "identity-center",
+      "label": "IAM Identity Center",
+      "icon": "aws.iam-identity-center",
+      "note": "Single sign-on for staff, mapped to roles in each account so nobody needs long-lived IAM users."
+    },
+    {
+      "id": "scp",
+      "label": "Service control policies",
+      "icon": "generic.security",
+      "note": "Organization-wide rules that stop any account from, for example, disabling logging or leaving the approved regions."
+    },
+    {
+      "id": "guardduty",
+      "label": "Amazon GuardDuty",
+      "icon": "aws.guardduty",
+      "note": "Watches the accounts for suspicious activity such as unusual API calls or traffic to known bad addresses."
+    },
+    {
+      "id": "security-hub",
+      "label": "AWS Security Hub",
+      "icon": "aws.security-hub",
+      "note": "Collects security findings from all accounts in one place and scores them against standards."
+    },
+    {
+      "id": "kms",
+      "label": "AWS KMS keys",
+      "icon": "aws.key-management-service",
+      "note": "Holds the encryption keys that protect the database, the buckets and the logs."
+    },
+    {
+      "id": "cloudtrail",
+      "label": "AWS CloudTrail",
+      "icon": "aws.cloudtrail",
+      "note": "Records every API call in every account as an organization trail that nobody can switch off."
+    },
+    {
+      "id": "config",
+      "label": "AWS Config",
+      "icon": "aws.config",
+      "note": "Tracks how resources are configured over time and flags drift from the company standard."
+    },
+    {
+      "id": "log-bucket",
+      "label": "Log archive bucket",
+      "icon": "aws.simple-storage-service-bucket",
+      "note": "Write-once storage where audit logs are kept for the retention period."
+    },
+    {
+      "id": "tgw",
+      "label": "Transit Gateway",
+      "icon": "aws.transit-gateway",
+      "note": "The central router that connects the workload VPC, the egress VPC and the datacenter."
+    },
+    {
+      "id": "direct-connect",
+      "label": "AWS Direct Connect",
+      "icon": "aws.direct-connect",
+      "note": "A private circuit from the datacenter to AWS that gives steady latency and bandwidth."
+    },
+    {
+      "id": "vpn",
+      "label": "Site-to-Site VPN",
+      "icon": "aws.site-to-site-vpn",
+      "note": "An encrypted backup tunnel over the internet that takes over if the Direct Connect circuit fails."
+    },
+    {
+      "id": "firewall",
+      "label": "AWS Network Firewall",
+      "icon": "aws.network-firewall",
+      "note": "Inspects traffic leaving the workload VPC and blocks everything that is not on the allow list."
+    },
+    {
+      "id": "nat",
+      "label": "NAT gateway",
+      "icon": "aws.vpc-nat-gateway",
+      "note": "Lets private servers reach the internet for updates without being reachable from it."
+    },
+    {
+      "id": "igw",
+      "label": "Internet gateway",
+      "icon": "aws.vpc-internet-gateway",
+      "note": "The only door between the egress VPC and the public internet."
+    },
+    {
+      "id": "route53",
+      "label": "Amazon Route 53",
+      "icon": "aws.route-53",
+      "note": "Answers DNS queries for the shop and sends customers to the CloudFront distribution."
+    },
+    {
+      "id": "cloudfront",
+      "label": "Amazon CloudFront",
+      "icon": "aws.cloudfront",
+      "note": "Serves the shop from edge locations close to customers and shields the load balancer."
+    },
+    {
+      "id": "waf",
+      "label": "AWS WAF",
+      "icon": "aws.waf",
+      "note": "Filters web requests at CloudFront and blocks common attacks such as SQL injection and bots."
+    },
+    {
+      "id": "static-bucket",
+      "label": "Static assets bucket",
+      "icon": "aws.simple-storage-service-bucket",
+      "note": "Holds images, scripts and style sheets that CloudFront serves without touching the application."
+    },
+    {
+      "id": "alb",
+      "label": "Application Load Balancer",
+      "icon": "aws.elastic-load-balancing-application-load-balancer",
+      "note": "Spreads incoming web requests over the application containers in both Availability Zones."
+    },
+    {
+      "id": "ecs",
+      "label": "ECS on Fargate service",
+      "icon": "aws.elastic-container-service",
+      "note": "Runs the shop application as containers without servers to patch, in two Availability Zones."
+    },
+    {
+      "id": "endpoints",
+      "label": "VPC endpoints",
+      "icon": "aws.vpc-endpoints",
+      "note": "Lets the containers reach S3 and other AWS services over the AWS network instead of the internet."
+    },
+    {
+      "id": "rds",
+      "label": "RDS PostgreSQL Multi-AZ",
+      "icon": "aws.rds-multi-az",
+      "note": "The orders database with a standby copy in the second Availability Zone that takes over automatically."
+    },
+    {
+      "id": "redis",
+      "label": "ElastiCache for Redis",
+      "icon": "aws.elasticache",
+      "note": "Keeps sessions and frequently read product data in memory so the database does less work."
+    },
+    {
+      "id": "secrets",
+      "label": "AWS Secrets Manager",
+      "icon": "aws.secrets-manager",
+      "note": "Stores the database password and rotates it so it never appears in code or configuration."
+    },
+    {
+      "id": "cloudwatch",
+      "label": "Amazon CloudWatch",
+      "icon": "aws.cloudwatch",
+      "note": "Collects logs and metrics from the application and raises alarms when something looks wrong."
+    },
+    {
+      "id": "sns",
+      "label": "Amazon SNS alerts",
+      "icon": "aws.simple-notification-service",
+      "note": "Sends alarm messages to the on-call team by email and chat."
+    },
+    {
+      "id": "backup",
+      "label": "AWS Backup",
+      "icon": "aws.backup",
+      "note": "Takes scheduled, retained backups of the database and copies them to a second region."
+    }
+  ],
+  "groups": [
+    {
+      "id": "org-root",
+      "label": "Contoso AWS Organization",
+      "provider": "aws",
+      "kind": "organization",
+      "children": [
+        "acct-management",
+        "ou-security",
+        "ou-infrastructure",
+        "ou-workloads",
+        "scp"
+      ],
+      "note": "The root of the organization that holds all accounts and the guardrails."
+    },
+    {
+      "id": "acct-management",
+      "label": "Management account",
+      "provider": "aws",
+      "kind": "account",
+      "children": [
+        "organizations",
+        "control-tower",
+        "identity-center"
+      ],
+      "note": "Used only to manage the organization, never to run workloads."
+    },
+    {
+      "id": "ou-security",
+      "label": "Security OU",
+      "provider": "aws",
+      "kind": "ou",
+      "children": [
+        "acct-security",
+        "acct-logarchive"
+      ],
+      "note": "Accounts owned by the security team."
+    },
+    {
+      "id": "acct-security",
+      "label": "Security tooling account",
+      "provider": "aws",
+      "kind": "account",
+      "children": [
+        "guardduty",
+        "security-hub",
+        "kms"
+      ],
+      "note": "Delegated administrator for security services."
+    },
+    {
+      "id": "acct-logarchive",
+      "label": "Log archive account",
+      "provider": "aws",
+      "kind": "account",
+      "children": [
+        "cloudtrail",
+        "config",
+        "log-bucket"
+      ],
+      "note": "Read-only account that keeps the audit trail."
+    },
+    {
+      "id": "ou-infrastructure",
+      "label": "Infrastructure OU",
+      "provider": "aws",
+      "kind": "ou",
+      "children": [
+        "acct-network"
+      ],
+      "note": "Shared platform accounts."
+    },
+    {
+      "id": "acct-network",
+      "label": "Shared network account",
+      "provider": "aws",
+      "kind": "account",
+      "children": [
+        "tgw",
+        "direct-connect",
+        "vpn",
+        "vpc-egress"
+      ],
+      "note": "Owns the Transit Gateway and the hybrid links."
+    },
+    {
+      "id": "vpc-egress",
+      "label": "Egress VPC 10.0.0.0/20",
+      "provider": "aws",
+      "kind": "vpc",
+      "children": [
+        "firewall",
+        "nat",
+        "igw"
+      ],
+      "note": "Central exit point to the internet."
+    },
+    {
+      "id": "ou-workloads",
+      "label": "Workloads OU",
+      "provider": "aws",
+      "kind": "ou",
+      "children": [
+        "acct-prod"
+      ],
+      "note": "Accounts that run business applications."
+    },
+    {
+      "id": "acct-prod",
+      "label": "Production workload account",
+      "provider": "aws",
+      "kind": "account",
+      "children": [
+        "route53",
+        "cloudfront",
+        "waf",
+        "static-bucket",
+        "vpc-prod",
+        "secrets",
+        "cloudwatch",
+        "sns",
+        "backup"
+      ],
+      "note": "Runs the web shop."
+    },
+    {
+      "id": "vpc-prod",
+      "label": "Production VPC 10.20.0.0/16",
+      "provider": "aws",
+      "kind": "vpc",
+      "children": [
+        "snet-public",
+        "snet-private",
+        "snet-data"
+      ],
+      "note": "Spans two Availability Zones."
+    },
+    {
+      "id": "snet-public",
+      "label": "Public subnets (AZ a and b)",
+      "provider": "aws",
+      "kind": "subnet-public",
+      "children": [
+        "alb"
+      ],
+      "note": "Reachable from CloudFront only."
+    },
+    {
+      "id": "snet-private",
+      "label": "Private subnets (AZ a and b)",
+      "provider": "aws",
+      "kind": "subnet-private",
+      "children": [
+        "ecs",
+        "endpoints"
+      ],
+      "note": "Application tier without public addresses."
+    },
+    {
+      "id": "snet-data",
+      "label": "Data subnets (AZ a and b)",
+      "provider": "aws",
+      "kind": "subnet-data",
+      "children": [
+        "rds",
+        "redis"
+      ],
+      "note": "Database tier with no route to the internet."
+    },
+    {
+      "id": "onprem",
+      "label": "Contoso on-premises",
+      "provider": "onprem",
+      "kind": "datacenter",
+      "children": [
+        "onprem-dc"
+      ],
+      "note": "The existing datacenter."
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-customers-route53",
+      "from": "customers",
+      "to": "route53",
+      "label": "DNS lookup"
+    },
+    {
+      "id": "e-customers-cloudfront",
+      "from": "customers",
+      "to": "cloudfront",
+      "label": "HTTPS 443"
+    },
+    {
+      "id": "e-route53-cloudfront",
+      "from": "route53",
+      "to": "cloudfront",
+      "label": "Alias record",
+      "style": "dashed"
+    },
+    {
+      "id": "e-waf-cloudfront",
+      "from": "waf",
+      "to": "cloudfront",
+      "label": "Web ACL attached",
+      "style": "dashed"
+    },
+    {
+      "id": "e-cloudfront-static",
+      "from": "cloudfront",
+      "to": "static-bucket",
+      "label": "Static assets"
+    },
+    {
+      "id": "e-cloudfront-alb",
+      "from": "cloudfront",
+      "to": "alb",
+      "label": "HTTPS to origin"
+    },
+    {
+      "id": "e-alb-ecs",
+      "from": "alb",
+      "to": "ecs",
+      "label": "HTTP 8080"
+    },
+    {
+      "id": "e-ecs-rds",
+      "from": "ecs",
+      "to": "rds",
+      "label": "PostgreSQL 5432"
+    },
+    {
+      "id": "e-ecs-redis",
+      "from": "ecs",
+      "to": "redis",
+      "label": "Redis 6379"
+    },
+    {
+      "id": "e-ecs-secrets",
+      "from": "ecs",
+      "to": "secrets",
+      "label": "Reads credentials",
+      "style": "dashed"
+    },
+    {
+      "id": "e-ecs-endpoints",
+      "from": "ecs",
+      "to": "endpoints",
+      "label": "Private AWS API calls"
+    },
+    {
+      "id": "e-ecs-tgw",
+      "from": "ecs",
+      "to": "tgw",
+      "label": "Outbound and hybrid traffic"
+    },
+    {
+      "id": "e-tgw-firewall",
+      "from": "tgw",
+      "to": "firewall",
+      "label": "Inspected traffic"
+    },
+    {
+      "id": "e-firewall-nat",
+      "from": "firewall",
+      "to": "nat",
+      "label": "Allowed egress"
+    },
+    {
+      "id": "e-nat-igw",
+      "from": "nat",
+      "to": "igw",
+      "label": "Translated traffic"
+    },
+    {
+      "id": "e-igw-internet",
+      "from": "igw",
+      "to": "internet",
+      "label": "Internet egress"
+    },
+    {
+      "id": "e-dc-dx",
+      "from": "onprem-dc",
+      "to": "direct-connect",
+      "label": "Private circuit"
+    },
+    {
+      "id": "e-dx-tgw",
+      "from": "direct-connect",
+      "to": "tgw",
+      "label": "Private virtual interface"
+    },
+    {
+      "id": "e-dc-vpn",
+      "from": "onprem-dc",
+      "to": "vpn",
+      "label": "IPsec VPN backup",
+      "style": "dashed"
+    },
+    {
+      "id": "e-vpn-tgw",
+      "from": "vpn",
+      "to": "tgw",
+      "label": "VPN attachment",
+      "style": "dashed"
+    },
+    {
+      "id": "e-admins-sso",
+      "from": "admins",
+      "to": "identity-center",
+      "label": "SSO sign-in"
+    },
+    {
+      "id": "e-sso-org",
+      "from": "identity-center",
+      "to": "organizations",
+      "label": "Role assignments per account"
+    },
+    {
+      "id": "e-ct-org",
+      "from": "control-tower",
+      "to": "organizations",
+      "label": "Creates accounts"
+    },
+    {
+      "id": "e-org-scp",
+      "from": "organizations",
+      "to": "scp",
+      "label": "Attaches guardrails",
+      "style": "dashed"
+    },
+    {
+      "id": "e-guardduty-hub",
+      "from": "guardduty",
+      "to": "security-hub",
+      "label": "Findings"
+    },
+    {
+      "id": "e-cloudtrail-bucket",
+      "from": "cloudtrail",
+      "to": "log-bucket",
+      "label": "Organization trail"
+    },
+    {
+      "id": "e-config-bucket",
+      "from": "config",
+      "to": "log-bucket",
+      "label": "Configuration snapshots"
+    },
+    {
+      "id": "e-kms-rds",
+      "from": "kms",
+      "to": "rds",
+      "label": "Encrypts data at rest",
+      "style": "dashed"
+    },
+    {
+      "id": "e-ecs-cloudwatch",
+      "from": "ecs",
+      "to": "cloudwatch",
+      "label": "Logs and metrics",
+      "style": "dashed"
+    },
+    {
+      "id": "e-cloudwatch-sns",
+      "from": "cloudwatch",
+      "to": "sns",
+      "label": "Alarm messages",
+      "style": "dashed"
+    },
+    {
+      "id": "e-rds-backup",
+      "from": "rds",
+      "to": "backup",
+      "label": "Scheduled snapshots",
+      "style": "dashed"
+    }
+  ],
+  "assumptions": [
+    "One region (eu-west-1) hosts the production workload, with Availability Zones a and b; a second region is added later for disaster recovery.",
+    "AWS Control Tower sets up the landing zone, so the account and OU structure follows its recommended layout.",
+    "The application is already packaged as containers and runs on ECS with Fargate rather than on servers managed by Contoso.",
+    "A single Direct Connect circuit with a VPN as backup is enough for the first phase.",
+    "no official icon: Service control policies (shown with a neutral security shape)"
+  ],
+  "risks": [
+    "The Transit Gateway and the egress firewall are shared by every workload, so a mistake in their rules affects all accounts.",
+    "A single Direct Connect circuit is a single point of failure for the datacenter link until a second circuit is ordered.",
+    "Fargate task and RDS storage limits must be checked before the Black Friday peak.",
+    "Without tagging and budgets per account, costs of shared services are hard to attribute."
+  ],
+  "openQuestions": [
+    "Which regions are Contoso allowed to use, so the service control policy can list them?",
+    "Which address ranges does the datacenter already use, so the VPC ranges do not overlap?",
+    "How long must audit logs be retained to satisfy the company's compliance requirements?",
+    "Is an RPO and RTO defined for the orders database, to decide on cross-region backup copies or a standby region?"
+  ],
+  "securityNotes": [
+    "Service control policies prevent any account from disabling CloudTrail, GuardDuty or Config, or from leaving the approved regions.",
+    "The database and cache sit in subnets with no route to the internet and accept connections only from the application tier.",
+    "CloudFront with WAF is the only public entry point; the load balancer accepts traffic only from CloudFront.",
+    "All logs are written to a separate log archive account that application administrators cannot change.",
+    "Staff use IAM Identity Center with multi-factor authentication; there are no long-lived access keys for people."
+  ],
+  "costNotes": [
+    "The Transit Gateway, NAT gateway and Network Firewall are billed per hour and per gigabyte processed, so central inspection becomes a main network cost as traffic grows.",
+    "The Multi-AZ database roughly doubles database compute compared with a single instance, which buys the automatic failover.",
+    "Data transfer between Availability Zones and out to the internet is charged per gigabyte, so keeping chatty traffic inside one zone and caching at CloudFront lowers the bill.",
+    "Direct Connect has a monthly port fee plus data transfer, which is usually cheaper than VPN for steady, high volumes."
+  ]
+}

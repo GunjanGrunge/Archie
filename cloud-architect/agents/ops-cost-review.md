@@ -40,6 +40,17 @@ The lead's message contains these labelled items:
 - **Honesty of the diagram.** Collect every `assumptions` entry that starts with "no official icon: " from the other fragments and put one summary risk or assumption in your output when more than three services lack an official icon, because the diagram then looks less precise than it is. Flag components whose `note` and `icon` do not match, and edges that look wrong (for example a database reachable directly from the internet).
 - **Size.** If the fragments together hold clearly more than about 50 nodes, flag the readability risk.
 
+## Provider patterns
+
+Judge each provider named in the fragments by its own services. You add no components, so no icons: name services in notes by label, and only services of the providers in the skeleton (check an unfamiliar name with `list-icons --provider <p>` before you mention it).
+
+- **Group kinds.** Azure: `tenant`, `management-group`, `subscription`, `region`, `vnet`, `subnet`. AWS: `organization`, `ou`, `account`, `region`, `vpc`, `az`, `subnet-public`, `subnet-private`, `subnet-data`. GCP: `organization`, `folder`, `project`, `region`, `vpc`, `subnet`. On-prem: `datacenter`, `site`. Use them to recognise what each group is.
+- **Azure.** Azure Monitor, Log Analytics and Application Insights for monitoring; Azure Backup and Site Recovery for backup and DR; zone-redundant tiers and paired regions; Azure Cost Management budgets and tags. Cost drivers: gateways and firewalls billed per hour, data transfer between regions, log ingestion volume.
+- **AWS.** CloudWatch (logs, alarms), X-Ray, Systems Manager; AWS Backup and Elastic Disaster Recovery, Multi-AZ and cross-region copies; Cost Explorer and Budgets with account-level tags. Cost drivers: NAT gateways and Transit Gateway billed per hour and per gigabyte, cross-AZ and internet data transfer, Multi-AZ databases, CloudWatch log volume.
+- **GCP.** Cloud Monitoring and Cloud Logging, Cloud Trace; backup and cross-region replication of storage, Cloud SQL and BigQuery datasets; Billing budgets and labels. Cost drivers: BigQuery bytes scanned and storage, always-on Dataflow jobs and Interconnect, Cloud NAT and egress, log ingestion.
+- **On-prem.** Who monitors and backs up the datacenter side, the capacity of the hybrid link, and its failure mode (second circuit or VPN).
+- **Multi-cloud.** Check that logs of every provider reach the central monitoring (labelled edges that forward logs), that each cloud has its own backup and recovery path, and that cross-cloud links and the central workspace are named as dependencies and cost drivers (egress, per-gigabyte ingestion). Qualitative only; never prices.
+
 ## Procedure
 
 1. Read every file in `FRAGMENTS` with the Read tool.

@@ -28,6 +28,214 @@ The folder name comes from `node "<launcher>" slug "<title>"`; never derive it b
 
 With an on-premises site, add a group such as `onprem-dc` (provider `onprem`) to the skeleton: network-topology must then emit it, and `merge --skeleton` fails if no fragment does. Keep it to shared structure (about 4 to 10 groups, a handful of known nodes). Promise a node only when the design clearly needs it: a promised node is mandatory for its owner.
 
+## Group kind vocabulary
+
+Group `kind` is a label only (the renderer colours groups by `provider`, never by `kind`). Use these kinds so every specialist names the same things the same way; invent a new kind only when none fits.
+
+| Provider | Kinds | Typical nesting |
+| --- | --- | --- |
+| azure | `tenant`, `management-group`, `subscription`, `resource-group`, `region`, `vnet`, `subnet` | tenant or management group, subscription, vnet, subnet |
+| aws | `organization`, `ou`, `account`, `region`, `vpc`, `az`, `subnet-public`, `subnet-private`, `subnet-data` | organization, ou, account, vpc, az or subnet |
+| gcp | `organization`, `folder`, `project`, `region`, `vpc`, `subnet` | organization, folder, project, vpc, subnet |
+| onprem | `datacenter`, `site` | one group per datacenter or office |
+| generic | `zone`, `network` | neutral grouping when no provider fits |
+
+Landing zone shape per provider: Azure is a management group tree with connectivity, identity, management and application subscriptions (hub-and-spoke VNets); AWS is an organization with OUs (security, infrastructure, workloads) and accounts (management, security tooling, log archive, shared network, workload) with a Transit Gateway hub; GCP is an organization with folders and projects (shared services, a networking host project with a Shared VPC, workload projects). For multi-cloud, give each provider its own top-level group tree with its own `provider`, add an `onprem` group for the datacenter, and join them only with labelled edges between the provider-side gateway nodes (`net-` known nodes).
+
+## Skeleton examples for AWS, GCP and multi-cloud
+
+AWS (the `az` groups are filled by the specialists; network-topology adds subnets below them or beside them):
+
+```json aws-skeleton
+{
+  "groups": [
+    {"id": "org-root", "label": "Contoso AWS Organization", "provider": "aws", "kind": "organization", "children": ["ou-infra", "ou-workloads"]},
+    {"id": "ou-infra", "label": "Infrastructure OU", "provider": "aws", "kind": "ou", "children": ["acct-network"]},
+    {"id": "acct-network", "label": "Shared network account", "provider": "aws", "kind": "account", "children": ["vpc-egress"]},
+    {"id": "vpc-egress", "label": "Egress VPC 10.0.0.0/20", "provider": "aws", "kind": "vpc", "children": []},
+    {"id": "ou-workloads", "label": "Workloads OU", "provider": "aws", "kind": "ou", "children": ["acct-prod"]},
+    {"id": "acct-prod", "label": "Production account", "provider": "aws", "kind": "account", "children": ["vpc-prod"]},
+    {"id": "vpc-prod", "label": "Production VPC 10.20.0.0/16", "provider": "aws", "kind": "vpc", "children": ["az-a", "az-b"]},
+    {"id": "az-a", "label": "Availability Zone a", "provider": "aws", "kind": "az", "children": []},
+    {"id": "az-b", "label": "Availability Zone b", "provider": "aws", "kind": "az", "children": []}
+  ],
+  "knownNodes": [
+    {"id": "net-users", "label": "Users"},
+    {"id": "net-internet", "label": "Internet"},
+    {"id": "net-transit-gateway", "label": "Transit Gateway"},
+    {"id": "net-alb", "label": "Application Load Balancer"},
+    {"id": "sec-kms", "label": "AWS KMS keys"},
+    {"id": "app-ecs", "label": "ECS service"},
+    {"id": "app-rds", "label": "RDS Multi-AZ"}
+  ]
+}
+```
+
+One worked network-topology fragment for that skeleton (all skeleton groups copied, subnets and nodes added, every `net-` known node created):
+
+```json aws-network
+{
+  "nodes": [
+    {"id": "net-users", "label": "Users", "icon": "generic.user", "note": "Customers who use the application from any device."},
+    {"id": "net-internet", "label": "Internet", "icon": "generic.internet", "note": "The public internet, entered through the load balancer and left through the egress firewall."},
+    {"id": "net-onprem-dc", "label": "Contoso datacenter", "icon": "onprem.datacenter", "note": "The existing datacenter that stays connected to AWS over a private circuit."},
+    {"id": "net-direct-connect", "label": "AWS Direct Connect", "icon": "aws.direct-connect", "note": "A private circuit from the datacenter that gives steady latency and bandwidth."},
+    {"id": "net-transit-gateway", "label": "Transit Gateway", "icon": "aws.transit-gateway", "note": "The central router that connects the workload network, the egress network and the datacenter."},
+    {"id": "net-firewall", "label": "AWS Network Firewall", "icon": "aws.network-firewall", "note": "Inspects traffic leaving for the internet and blocks anything not on the allow list."},
+    {"id": "net-nat", "label": "NAT gateway", "icon": "aws.vpc-nat-gateway", "note": "Lets private servers reach the internet for updates without being reachable from it."},
+    {"id": "net-igw", "label": "Internet gateway", "icon": "aws.vpc-internet-gateway", "note": "The only door between the egress network and the public internet."},
+    {"id": "net-alb", "label": "Application Load Balancer", "icon": "aws.elastic-load-balancing-application-load-balancer", "note": "Spreads incoming web requests over the application servers in both Availability Zones."}
+  ],
+  "groups": [
+    {"id": "org-root", "label": "Contoso AWS Organization", "provider": "aws", "kind": "organization", "children": ["ou-infra", "ou-workloads"]},
+    {"id": "ou-infra", "label": "Infrastructure OU", "provider": "aws", "kind": "ou", "children": ["acct-network"]},
+    {"id": "acct-network", "label": "Shared network account", "provider": "aws", "kind": "account", "children": ["vpc-egress", "net-transit-gateway", "net-direct-connect"]},
+    {"id": "vpc-egress", "label": "Egress VPC 10.0.0.0/20", "provider": "aws", "kind": "vpc", "children": ["net-firewall", "net-nat", "net-igw"]},
+    {"id": "ou-workloads", "label": "Workloads OU", "provider": "aws", "kind": "ou", "children": ["acct-prod"]},
+    {"id": "acct-prod", "label": "Production account", "provider": "aws", "kind": "account", "children": ["vpc-prod"]},
+    {"id": "vpc-prod", "label": "Production VPC 10.20.0.0/16", "provider": "aws", "kind": "vpc", "children": ["az-a", "az-b", "net-snet-public"]},
+    {"id": "net-snet-public", "label": "Public subnets (AZ a and b)", "provider": "aws", "kind": "subnet-public", "children": ["net-alb"]},
+    {"id": "az-a", "label": "Availability Zone a", "provider": "aws", "kind": "az", "children": []},
+    {"id": "az-b", "label": "Availability Zone b", "provider": "aws", "kind": "az", "children": []}
+  ],
+  "edges": [
+    {"id": "net-e-users-internet", "from": "net-users", "to": "net-internet", "label": "Browser"},
+    {"id": "net-e-internet-alb", "from": "net-internet", "to": "net-alb", "label": "HTTPS 443"},
+    {"id": "net-e-dc-dx", "from": "net-onprem-dc", "to": "net-direct-connect", "label": "Private circuit"},
+    {"id": "net-e-dx-tgw", "from": "net-direct-connect", "to": "net-transit-gateway", "label": "Private virtual interface"},
+    {"id": "net-e-tgw-firewall", "from": "net-transit-gateway", "to": "net-firewall", "label": "Inspected traffic"},
+    {"id": "net-e-firewall-nat", "from": "net-firewall", "to": "net-nat", "label": "Allowed egress"},
+    {"id": "net-e-nat-igw", "from": "net-nat", "to": "net-igw", "label": "Translated traffic"},
+    {"id": "net-e-igw-internet", "from": "net-igw", "to": "net-internet", "label": "Internet egress", "style": "dashed"}
+  ],
+  "assumptions": [
+    "One Direct Connect circuit is used first; a Site-to-Site VPN can be added as backup.",
+    "The address ranges 10.0.0.0/20 and 10.20.0.0/16 are chosen here and must be checked against the datacenter."
+  ],
+  "risks": [
+    "A single Direct Connect circuit and a single firewall are single points of failure until they are made redundant."
+  ],
+  "openQuestions": [
+    "Which address ranges does the datacenter already use, so the VPC ranges do not overlap?"
+  ],
+  "securityNotes": [
+    "All traffic to the internet passes the network firewall in the egress VPC, where it is inspected and logged."
+  ],
+  "costNotes": [
+    "The Transit Gateway, NAT gateway and network firewall are billed per hour and per gigabyte processed, so central inspection becomes a main network cost as traffic grows."
+  ]
+}
+```
+
+GCP:
+
+```json gcp-skeleton
+{
+  "groups": [
+    {"id": "org-root", "label": "contoso.com Organization", "provider": "gcp", "kind": "organization", "children": ["folder-network", "folder-data"]},
+    {"id": "folder-network", "label": "Networking folder", "provider": "gcp", "kind": "folder", "children": ["proj-net-host"]},
+    {"id": "proj-net-host", "label": "Networking host project", "provider": "gcp", "kind": "project", "children": ["vpc-shared"]},
+    {"id": "vpc-shared", "label": "Shared VPC 10.10.0.0/16", "provider": "gcp", "kind": "vpc", "children": []},
+    {"id": "folder-data", "label": "Data platform folder", "provider": "gcp", "kind": "folder", "children": ["proj-data"]},
+    {"id": "proj-data", "label": "Data platform prod project", "provider": "gcp", "kind": "project", "children": ["region-eu"]},
+    {"id": "region-eu", "label": "europe-west4", "provider": "gcp", "kind": "region", "children": []}
+  ],
+  "knownNodes": [
+    {"id": "net-users", "label": "Users"},
+    {"id": "net-internet", "label": "Internet"},
+    {"id": "net-interconnect", "label": "Cloud Interconnect"},
+    {"id": "net-lb", "label": "Cloud Load Balancing"},
+    {"id": "sec-kms", "label": "Cloud KMS"},
+    {"id": "app-pubsub", "label": "Pub/Sub"},
+    {"id": "app-bigquery", "label": "BigQuery"}
+  ]
+}
+```
+
+Worked network-topology fragment for it:
+
+```json gcp-network
+{
+  "nodes": [
+    {"id": "net-users", "label": "Users", "icon": "generic.user", "note": "Analysts and partners who use the platform's dashboards and API."},
+    {"id": "net-internet", "label": "Internet", "icon": "generic.internet", "note": "The public internet, entered only through the load balancer."},
+    {"id": "net-onprem-dc", "label": "Contoso datacenter", "icon": "onprem.datacenter", "note": "The existing datacenter whose systems send events to Google Cloud."},
+    {"id": "net-interconnect", "label": "Cloud Interconnect", "icon": "gcp.cloud-interconnect", "note": "A private, dedicated connection between the datacenter and Google's network."},
+    {"id": "net-router", "label": "Cloud Router", "icon": "gcp.cloud-router", "note": "Exchanges routes with the datacenter so both sides learn each other's address ranges."},
+    {"id": "net-nat", "label": "Cloud NAT", "icon": "gcp.cloud-nat", "note": "Lets private workloads reach the internet without public addresses."},
+    {"id": "net-psc", "label": "Private Service Connect", "icon": "gcp.private-service-connect", "note": "Gives the datacenter a private address for Google services so data never crosses the public internet."},
+    {"id": "net-lb", "label": "Cloud Load Balancing", "icon": "gcp.cloud-load-balancing", "note": "The single public front door for the data API."},
+    {"id": "net-armor", "label": "Cloud Armor", "icon": "gcp.cloud-armor", "note": "Blocks common web attacks and abusive traffic before it reaches the load balancer."}
+  ],
+  "groups": [
+    {"id": "org-root", "label": "contoso.com Organization", "provider": "gcp", "kind": "organization", "children": ["folder-network", "folder-data"]},
+    {"id": "folder-network", "label": "Networking folder", "provider": "gcp", "kind": "folder", "children": ["proj-net-host"]},
+    {"id": "proj-net-host", "label": "Networking host project", "provider": "gcp", "kind": "project", "children": ["vpc-shared", "net-lb", "net-armor"]},
+    {"id": "vpc-shared", "label": "Shared VPC 10.10.0.0/16", "provider": "gcp", "kind": "vpc", "children": ["net-interconnect", "net-router", "net-nat", "net-snet-private"]},
+    {"id": "net-snet-private", "label": "Private subnet europe-west4", "provider": "gcp", "kind": "subnet", "children": ["net-psc"]},
+    {"id": "folder-data", "label": "Data platform folder", "provider": "gcp", "kind": "folder", "children": ["proj-data"]},
+    {"id": "proj-data", "label": "Data platform prod project", "provider": "gcp", "kind": "project", "children": ["region-eu"]},
+    {"id": "region-eu", "label": "europe-west4", "provider": "gcp", "kind": "region", "children": []}
+  ],
+  "edges": [
+    {"id": "net-e-dc-interconnect", "from": "net-onprem-dc", "to": "net-interconnect", "label": "VLAN attachment"},
+    {"id": "net-e-interconnect-router", "from": "net-interconnect", "to": "net-router", "label": "BGP routes"},
+    {"id": "net-e-router-psc", "from": "net-router", "to": "net-psc", "label": "Private routes"},
+    {"id": "net-e-router-nat", "from": "net-router", "to": "net-nat", "label": "NAT configuration", "style": "dashed"},
+    {"id": "net-e-nat-internet", "from": "net-nat", "to": "net-internet", "label": "Outbound calls"},
+    {"id": "net-e-users-lb", "from": "net-users", "to": "net-lb", "label": "HTTPS 443"},
+    {"id": "net-e-armor-lb", "from": "net-armor", "to": "net-lb", "label": "Policy attached", "style": "dashed"}
+  ],
+  "assumptions": [
+    "A single Dedicated Interconnect with a Cloud Router is used first; a Cloud VPN can be added as backup."
+  ],
+  "risks": [
+    "One Interconnect connection is a single point of failure for the datacenter link."
+  ],
+  "openQuestions": [
+    "Which address ranges does the datacenter use, so the Shared VPC ranges do not overlap?"
+  ],
+  "securityNotes": [
+    "The datacenter reaches Google services through Private Service Connect, and public access goes only through Cloud Armor and the load balancer."
+  ],
+  "costNotes": [
+    "Interconnect and Cloud NAT are billed for every hour they run, and traffic that leaves Google Cloud is billed per gigabyte."
+  ]
+}
+```
+
+Multi-cloud (three providers side by side; the cross-cloud links are `net-` known nodes on each provider's side, and the specialists connect them with labelled edges):
+
+```json multicloud-skeleton
+{
+  "groups": [
+    {"id": "tenant", "label": "Contoso Entra tenant", "provider": "azure", "kind": "tenant", "children": ["sub-connectivity"]},
+    {"id": "sub-connectivity", "label": "Connectivity subscription", "provider": "azure", "kind": "subscription", "children": ["vnet-hub"]},
+    {"id": "vnet-hub", "label": "Hub VNet 10.0.0.0/16", "provider": "azure", "kind": "vnet", "children": []},
+    {"id": "org-aws", "label": "Contoso AWS Organization", "provider": "aws", "kind": "organization", "children": ["acct-network"]},
+    {"id": "acct-network", "label": "Shared network account", "provider": "aws", "kind": "account", "children": ["vpc-hub"]},
+    {"id": "vpc-hub", "label": "Hub VPC 10.20.0.0/20", "provider": "aws", "kind": "vpc", "children": []},
+    {"id": "org-gcp", "label": "contoso.com Organization", "provider": "gcp", "kind": "organization", "children": ["proj-analytics"]},
+    {"id": "proj-analytics", "label": "Analytics project", "provider": "gcp", "kind": "project", "children": []},
+    {"id": "onprem-dc", "label": "Contoso datacenter", "provider": "onprem", "kind": "datacenter", "children": []}
+  ],
+  "knownNodes": [
+    {"id": "net-users", "label": "Users"},
+    {"id": "net-internet", "label": "Internet"},
+    {"id": "net-onprem-firewall", "label": "Datacenter firewall"},
+    {"id": "net-az-expressroute-gateway", "label": "ExpressRoute gateway"},
+    {"id": "net-az-vpn-gateway", "label": "Azure VPN gateway"},
+    {"id": "net-aws-direct-connect", "label": "AWS Direct Connect"},
+    {"id": "net-aws-vpn", "label": "AWS Site-to-Site VPN"},
+    {"id": "net-gcp-interconnect", "label": "Cloud Interconnect"},
+    {"id": "sec-entra-id", "label": "Microsoft Entra ID"},
+    {"id": "sec-aws-identity-center", "label": "IAM Identity Center"}
+  ]
+}
+```
+
+Link rule for such a diagram: `net-az-vpn-gateway` to `net-aws-vpn` is an edge labelled `IPsec VPN`; `net-onprem-firewall` to `net-az-expressroute-gateway` is labelled `ExpressRoute`; a shared identity is an edge `sec-entra-id` to `sec-aws-identity-center` labelled `SAML federation and SCIM`.
+
 ## requirements.md
 
 ```

@@ -1,0 +1,547 @@
+{
+  "schemaVersion": 1,
+  "title": "Contoso GCP Data Platform",
+  "summary": "A streaming and batch data platform for Contoso on Google Cloud: order and stock events from the datacenter arrive over Cloud Interconnect into Pub/Sub, Dataflow and Composer feed BigQuery and Cloud Storage, and Looker, Cloud Run and GKE serve analysts, partners and forecasting jobs, all inside an organization with folders, a Shared VPC host project, and central security and logging.",
+  "requirements": [
+    "Ingest order and stock events from the datacenter within seconds and keep a replayable raw copy.",
+    "Give analysts governed dashboards with one definition of each business metric.",
+    "Expose aggregated results to partner applications through a protected API.",
+    "Keep all data in a European region and encrypt it with keys that Contoso controls.",
+    "Separate network, shared services and data workloads so teams cannot change each other's resources.",
+    "Collect audit logs and security findings centrally for the security team."
+  ],
+  "useCases": [
+    "An order is created in the ERP system and appears in a BigQuery table within a few seconds.",
+    "An analyst opens a Looker dashboard and filters sales by region.",
+    "A partner application requests stock levels from the data API over HTTPS.",
+    "The nightly batch load and data quality checks run through Composer and report failures to monitoring.",
+    "The security team investigates a Security Command Center finding using the audit logs."
+  ],
+  "nodes": [
+    {
+      "id": "analysts",
+      "label": "Business analysts",
+      "icon": "generic.user",
+      "note": "The staff who explore sales and supply-chain data in dashboards."
+    },
+    {
+      "id": "api-clients",
+      "label": "Partner systems (internet)",
+      "icon": "generic.internet",
+      "note": "External partner systems on the internet that call the data API over the public internet."
+    },
+    {
+      "id": "onprem-erp",
+      "label": "ERP and order databases",
+      "icon": "onprem.server",
+      "note": "The existing systems of record whose changes feed the data platform."
+    },
+    {
+      "id": "onprem-fw",
+      "label": "Edge firewall",
+      "icon": "onprem.firewall",
+      "note": "Controls what leaves the datacenter towards Google Cloud."
+    },
+    {
+      "id": "cloud-iam",
+      "label": "Cloud IAM",
+      "icon": "gcp.identity-and-access-management",
+      "note": "Grants people and services only the roles they need on folders and projects, using groups from Cloud Identity."
+    },
+    {
+      "id": "org-policy",
+      "label": "Organization policies",
+      "icon": "generic.security",
+      "note": "Organization-wide rules such as allowed regions, no public buckets and mandatory customer-managed keys."
+    },
+    {
+      "id": "scc",
+      "label": "Security Command Center",
+      "icon": "gcp.security-command-center",
+      "note": "Collects security findings and misconfigurations from every project in one place."
+    },
+    {
+      "id": "kms",
+      "label": "Cloud KMS",
+      "icon": "gcp.key-management-service",
+      "note": "Holds the customer-managed encryption keys for BigQuery and Cloud Storage."
+    },
+    {
+      "id": "secret-manager",
+      "label": "Secret Manager",
+      "icon": "gcp.secret-manager",
+      "note": "Stores connection passwords and API keys so they never appear in code or workflow definitions."
+    },
+    {
+      "id": "logging",
+      "label": "Cloud Logging",
+      "icon": "gcp.cloud-logging",
+      "note": "Collects audit and application logs from all projects into one central sink."
+    },
+    {
+      "id": "monitoring",
+      "label": "Cloud Monitoring",
+      "icon": "gcp.cloud-monitoring",
+      "note": "Shows pipeline health and sends alerts when jobs fall behind or fail."
+    },
+    {
+      "id": "router",
+      "label": "Cloud Router",
+      "icon": "gcp.cloud-router",
+      "note": "Exchanges routes with the datacenter over BGP so both sides learn each other's address ranges."
+    },
+    {
+      "id": "interconnect",
+      "label": "Cloud Interconnect",
+      "icon": "gcp.cloud-interconnect",
+      "note": "A private, dedicated connection between the datacenter and Google's network for steady throughput."
+    },
+    {
+      "id": "nat",
+      "label": "Cloud NAT",
+      "icon": "gcp.cloud-nat",
+      "note": "Lets private workloads download updates and call external APIs without public addresses."
+    },
+    {
+      "id": "psc",
+      "label": "Private Service Connect",
+      "icon": "gcp.private-service-connect",
+      "note": "Gives the datacenter a private address for Pub/Sub so event data never crosses the public internet."
+    },
+    {
+      "id": "lb",
+      "label": "Cloud Load Balancing",
+      "icon": "gcp.cloud-load-balancing",
+      "note": "The single public front door for the data API, terminating TLS close to partners."
+    },
+    {
+      "id": "armor",
+      "label": "Cloud Armor",
+      "icon": "gcp.cloud-armor",
+      "note": "Blocks common web attacks and abusive traffic before it reaches the API."
+    },
+    {
+      "id": "pubsub",
+      "label": "Pub/Sub",
+      "icon": "gcp.pubsub",
+      "note": "Receives order and stock events and buffers them so downstream jobs can keep up."
+    },
+    {
+      "id": "dataflow",
+      "label": "Dataflow",
+      "icon": "gcp.dataflow",
+      "note": "Runs the streaming pipeline that cleans events and writes them to BigQuery and Cloud Storage."
+    },
+    {
+      "id": "composer",
+      "label": "Cloud Composer",
+      "icon": "gcp.cloud-composer",
+      "note": "Schedules the nightly batch loads and the data quality checks with Airflow."
+    },
+    {
+      "id": "workflows",
+      "label": "Workflows",
+      "icon": "gcp.workflows",
+      "note": "Chains the smaller service calls, such as refreshing aggregates and notifying consumers."
+    },
+    {
+      "id": "gcs-raw",
+      "label": "Raw data bucket",
+      "icon": "gcp.cloud-storage",
+      "note": "Keeps an untouched copy of every incoming event so pipelines can be replayed."
+    },
+    {
+      "id": "gcs-archive",
+      "label": "Archive bucket",
+      "icon": "gcp.cloud-storage",
+      "note": "Stores model artifacts and older curated data cheaply for long-term retention."
+    },
+    {
+      "id": "bigquery",
+      "label": "BigQuery",
+      "icon": "gcp.bigquery",
+      "note": "The warehouse that holds curated sales and supply-chain tables for analysis."
+    },
+    {
+      "id": "dataplex",
+      "label": "Dataplex",
+      "icon": "gcp.dataplex",
+      "note": "Catalogs the datasets, tracks ownership and runs data quality rules."
+    },
+    {
+      "id": "cloud-run",
+      "label": "Cloud Run data API",
+      "icon": "gcp.cloud-run",
+      "note": "Serves aggregated results to partners and internal applications without servers to manage."
+    },
+    {
+      "id": "gke",
+      "label": "GKE ML jobs",
+      "icon": "gcp.gke",
+      "note": "Runs the demand-forecast training and scoring jobs that need custom libraries and GPUs."
+    },
+    {
+      "id": "looker",
+      "label": "Looker",
+      "icon": "gcp.looker",
+      "note": "Gives analysts governed dashboards on top of BigQuery with one shared definition of each metric."
+    }
+  ],
+  "groups": [
+    {
+      "id": "org-root",
+      "label": "contoso.com Organization",
+      "provider": "gcp",
+      "kind": "organization",
+      "children": [
+        "cloud-iam",
+        "org-policy",
+        "scc",
+        "folder-shared",
+        "folder-network",
+        "folder-data"
+      ],
+      "note": "The root of the resource hierarchy; policies set here apply everywhere."
+    },
+    {
+      "id": "folder-shared",
+      "label": "Shared services folder",
+      "provider": "gcp",
+      "kind": "folder",
+      "children": [
+        "proj-shared"
+      ],
+      "note": "Platform services used by all teams."
+    },
+    {
+      "id": "proj-shared",
+      "label": "Shared services project",
+      "provider": "gcp",
+      "kind": "project",
+      "children": [
+        "kms",
+        "secret-manager",
+        "logging",
+        "monitoring"
+      ],
+      "note": "Central security, logging and monitoring tools."
+    },
+    {
+      "id": "folder-network",
+      "label": "Networking folder",
+      "provider": "gcp",
+      "kind": "folder",
+      "children": [
+        "proj-net"
+      ],
+      "note": "Owned by the network team."
+    },
+    {
+      "id": "proj-net",
+      "label": "Networking host project",
+      "provider": "gcp",
+      "kind": "project",
+      "children": [
+        "vpc-shared",
+        "lb",
+        "armor"
+      ],
+      "note": "Shared VPC host project that service projects attach to."
+    },
+    {
+      "id": "vpc-shared",
+      "label": "Shared VPC 10.10.0.0/16",
+      "provider": "gcp",
+      "kind": "vpc",
+      "children": [
+        "router",
+        "interconnect",
+        "nat",
+        "snet-private"
+      ],
+      "note": "One network shared by all service projects."
+    },
+    {
+      "id": "snet-private",
+      "label": "Private subnet europe-west4",
+      "provider": "gcp",
+      "kind": "subnet",
+      "children": [
+        "psc"
+      ],
+      "note": "Holds private endpoints used by the data platform."
+    },
+    {
+      "id": "folder-data",
+      "label": "Data platform folder",
+      "provider": "gcp",
+      "kind": "folder",
+      "children": [
+        "proj-data"
+      ],
+      "note": "Production data platform."
+    },
+    {
+      "id": "proj-data",
+      "label": "Data platform prod project",
+      "provider": "gcp",
+      "kind": "project",
+      "children": [
+        "region-eu"
+      ],
+      "note": "Service project attached to the Shared VPC."
+    },
+    {
+      "id": "region-eu",
+      "label": "europe-west4 (Netherlands)",
+      "provider": "gcp",
+      "kind": "region",
+      "children": [
+        "pubsub",
+        "dataflow",
+        "composer",
+        "workflows",
+        "gcs-raw",
+        "gcs-archive",
+        "bigquery",
+        "dataplex",
+        "cloud-run",
+        "gke",
+        "looker"
+      ],
+      "note": "All data stays in one European region."
+    },
+    {
+      "id": "onprem",
+      "label": "Contoso datacenter",
+      "provider": "onprem",
+      "kind": "datacenter",
+      "children": [
+        "onprem-erp",
+        "onprem-fw"
+      ],
+      "note": "The existing datacenter."
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-erp-fw",
+      "from": "onprem-erp",
+      "to": "onprem-fw",
+      "label": "Change events"
+    },
+    {
+      "id": "e-fw-interconnect",
+      "from": "onprem-fw",
+      "to": "interconnect",
+      "label": "VLAN attachment"
+    },
+    {
+      "id": "e-interconnect-router",
+      "from": "interconnect",
+      "to": "router",
+      "label": "BGP routes"
+    },
+    {
+      "id": "e-router-psc",
+      "from": "router",
+      "to": "psc",
+      "label": "Private routes"
+    },
+    {
+      "id": "e-psc-pubsub",
+      "from": "psc",
+      "to": "pubsub",
+      "label": "Private publish"
+    },
+    {
+      "id": "e-pubsub-dataflow",
+      "from": "pubsub",
+      "to": "dataflow",
+      "label": "Streaming ingest"
+    },
+    {
+      "id": "e-dataflow-bq",
+      "from": "dataflow",
+      "to": "bigquery",
+      "label": "Streaming inserts"
+    },
+    {
+      "id": "e-dataflow-raw",
+      "from": "dataflow",
+      "to": "gcs-raw",
+      "label": "Raw copy",
+      "style": "dashed"
+    },
+    {
+      "id": "e-composer-dataflow",
+      "from": "composer",
+      "to": "dataflow",
+      "label": "Starts batch jobs"
+    },
+    {
+      "id": "e-composer-workflows",
+      "from": "composer",
+      "to": "workflows",
+      "label": "Runs workflow"
+    },
+    {
+      "id": "e-workflows-run",
+      "from": "workflows",
+      "to": "cloud-run",
+      "label": "Refresh call"
+    },
+    {
+      "id": "e-raw-bq",
+      "from": "gcs-raw",
+      "to": "bigquery",
+      "label": "Batch load",
+      "style": "dashed"
+    },
+    {
+      "id": "e-bq-looker",
+      "from": "bigquery",
+      "to": "looker",
+      "label": "SQL queries"
+    },
+    {
+      "id": "e-analysts-looker",
+      "from": "analysts",
+      "to": "looker",
+      "label": "HTTPS"
+    },
+    {
+      "id": "e-bq-run",
+      "from": "bigquery",
+      "to": "cloud-run",
+      "label": "Reads aggregates"
+    },
+    {
+      "id": "e-bq-gke",
+      "from": "bigquery",
+      "to": "gke",
+      "label": "Training data"
+    },
+    {
+      "id": "e-gke-archive",
+      "from": "gke",
+      "to": "gcs-archive",
+      "label": "Model artifacts",
+      "style": "dashed"
+    },
+    {
+      "id": "e-dataplex-bq",
+      "from": "dataplex",
+      "to": "bigquery",
+      "label": "Catalog and quality rules",
+      "style": "dashed"
+    },
+    {
+      "id": "e-clients-lb",
+      "from": "api-clients",
+      "to": "lb",
+      "label": "HTTPS 443"
+    },
+    {
+      "id": "e-armor-lb",
+      "from": "armor",
+      "to": "lb",
+      "label": "Policy attached",
+      "style": "dashed"
+    },
+    {
+      "id": "e-lb-run",
+      "from": "lb",
+      "to": "cloud-run",
+      "label": "Serverless backend"
+    },
+    {
+      "id": "e-router-nat",
+      "from": "router",
+      "to": "nat",
+      "label": "NAT configuration",
+      "style": "dashed"
+    },
+    {
+      "id": "e-iam-bq",
+      "from": "cloud-iam",
+      "to": "bigquery",
+      "label": "Access control",
+      "style": "dashed"
+    },
+    {
+      "id": "e-orgpolicy-kms",
+      "from": "org-policy",
+      "to": "kms",
+      "label": "Requires customer-managed keys",
+      "style": "dashed"
+    },
+    {
+      "id": "e-kms-bq",
+      "from": "kms",
+      "to": "bigquery",
+      "label": "Encrypts datasets",
+      "style": "dashed"
+    },
+    {
+      "id": "e-secrets-composer",
+      "from": "secret-manager",
+      "to": "composer",
+      "label": "Connection secrets",
+      "style": "dashed"
+    },
+    {
+      "id": "e-bq-logging",
+      "from": "bigquery",
+      "to": "logging",
+      "label": "Audit logs",
+      "style": "dashed"
+    },
+    {
+      "id": "e-logging-scc",
+      "from": "logging",
+      "to": "scc",
+      "label": "Logs analysed",
+      "style": "dashed"
+    },
+    {
+      "id": "e-logging-monitoring",
+      "from": "logging",
+      "to": "monitoring",
+      "label": "Log-based metrics",
+      "style": "dashed"
+    }
+  ],
+  "assumptions": [
+    "The platform runs in europe-west4 only; a second region is added for disaster recovery in a later phase.",
+    "Contoso already uses Cloud Identity, so groups and single sign-on come from there; it appears in the Cloud IAM note rather than as its own node.",
+    "A single Dedicated Interconnect with a Cloud Router pair is used first; a VPN can be added as backup.",
+    "The service project attaches to the Shared VPC, so its subnets are owned by the networking host project.",
+    "no official icon: Organization policies (shown with a neutral security shape)"
+  ],
+  "risks": [
+    "A single Interconnect connection is a single point of failure for event ingestion until a second connection or a VPN backup is added.",
+    "A misconfigured organization policy applies to every project and can block deployments across the whole organization.",
+    "Streaming Dataflow jobs run continuously, so a failed job quietly delays dashboards until monitoring raises an alert.",
+    "BigQuery quotas and slot limits must be reviewed as data volume and the number of analysts grow."
+  ],
+  "openQuestions": [
+    "Which address ranges does the datacenter use, so the Shared VPC ranges do not overlap?",
+    "Do any datasets contain personal data that needs column-level access control or masking?",
+    "What is the acceptable delay between an ERP change and its appearance in a dashboard?",
+    "Who owns the data quality rules in Dataplex, the platform team or the business domains?"
+  ],
+  "securityNotes": [
+    "Organization policies prevent public buckets, external IP addresses on virtual machines and resources outside approved regions.",
+    "BigQuery and Cloud Storage use customer-managed keys from Cloud KMS, and key use is logged.",
+    "The datacenter reaches Pub/Sub through Private Service Connect, so event data never crosses the public internet.",
+    "Partner access goes through Cloud Armor and a load balancer; the Cloud Run service is not exposed directly.",
+    "Service accounts have narrow roles per project, and audit logs are routed to a central sink the data team cannot edit."
+  ],
+  "costNotes": [
+    "BigQuery cost depends on how much data queries scan and how much is stored, so partitioning and clustering tables is the main lever.",
+    "Dataflow streaming jobs and the Interconnect connection are billed for every hour they run, whether or not data flows.",
+    "Cloud NAT, load balancer and cross-region or internet egress are charged per gigabyte, so keeping consumers in the same region as the data avoids transfer fees.",
+    "Cloud Logging charges by volume ingested, so excluding noisy debug logs from the central sink lowers the bill."
+  ]
+}

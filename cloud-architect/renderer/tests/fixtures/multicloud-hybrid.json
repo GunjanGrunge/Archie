@@ -1,0 +1,559 @@
+{
+  "schemaVersion": 1,
+  "title": "Contoso Multi-Cloud Hybrid Platform",
+  "summary": "A hybrid platform for Contoso that spans the existing datacenter, Azure for the customer web application, AWS for order processing and Google Cloud for analytics: each cloud sits in its own groups, the datacenter connects over ExpressRoute, Direct Connect and Cloud Interconnect, the clouds are linked by IPsec VPN, Microsoft Entra ID provides one identity to all of them, and logs flow to one central Sentinel workspace.",
+  "requirements": [
+    "Keep the existing ERP and finance systems in the datacenter and connect them privately to every cloud.",
+    "Run the customer web application on Azure, order processing on AWS and analytics on Google Cloud without duplicating identities.",
+    "Let staff sign in once with their Contoso account and reach all three clouds.",
+    "Collect logs from every platform in one place for security monitoring.",
+    "Limit traffic between clouds to approved, encrypted links."
+  ],
+  "useCases": [
+    "An employee signs in with Entra ID and opens the AWS console through IAM Identity Center.",
+    "A customer order on the Azure web application is processed by the services on AWS.",
+    "Nightly files from the datacenter land in Google Cloud and appear in a Looker dashboard.",
+    "The security team investigates an alert in Sentinel that combines Azure, AWS and Google Cloud logs.",
+    "The ExpressRoute circuit fails and traffic to Azure continues over a VPN through AWS."
+  ],
+  "nodes": [
+    {
+      "id": "employees",
+      "label": "Employees",
+      "icon": "generic.user",
+      "note": "Contoso staff who sign in once and use applications on any of the three platforms."
+    },
+    {
+      "id": "onprem-core",
+      "label": "Core business systems",
+      "icon": "onprem.server",
+      "note": "The existing ERP and finance servers that stay in the datacenter."
+    },
+    {
+      "id": "onprem-fw",
+      "label": "Datacenter firewall",
+      "icon": "onprem.firewall",
+      "note": "The single exit of the datacenter, where the private links to each cloud start."
+    },
+    {
+      "id": "entra",
+      "label": "Microsoft Entra ID",
+      "icon": "generic.security",
+      "note": "The company directory and the single source of identities for every cloud."
+    },
+    {
+      "id": "az-er-gw",
+      "label": "ExpressRoute gateway",
+      "icon": "azure.virtual-network-gateway",
+      "note": "Ends the private ExpressRoute circuit from the datacenter inside the Azure hub network."
+    },
+    {
+      "id": "az-vpn-gw",
+      "label": "VPN gateway",
+      "icon": "azure.virtual-network-gateway",
+      "note": "Ends the encrypted tunnel that links the Azure hub network to AWS."
+    },
+    {
+      "id": "az-firewall",
+      "label": "Azure Firewall",
+      "icon": "azure.firewall",
+      "note": "Inspects and logs all traffic between Azure, the datacenter and the other clouds."
+    },
+    {
+      "id": "aks",
+      "label": "AKS cluster",
+      "icon": "azure.kubernetes-service",
+      "note": "Runs the customer-facing web application that is the main workload on Azure."
+    },
+    {
+      "id": "az-sql",
+      "label": "Azure SQL Database",
+      "icon": "azure.sql-database",
+      "note": "Stores the web application's customer and order data with automatic backups."
+    },
+    {
+      "id": "az-kv",
+      "label": "Key Vault",
+      "icon": "azure.key-vault",
+      "note": "Holds the application's secrets and encryption keys away from code and configuration."
+    },
+    {
+      "id": "law",
+      "label": "Log Analytics workspace",
+      "icon": "azure.log-analytics-workspace",
+      "note": "The central place where logs from Azure, AWS and Google Cloud are collected and queried."
+    },
+    {
+      "id": "sentinel",
+      "label": "Microsoft Sentinel",
+      "icon": "azure.sentinel",
+      "note": "The security monitoring service that raises alerts across all three clouds from the central logs."
+    },
+    {
+      "id": "identity-center",
+      "label": "IAM Identity Center",
+      "icon": "aws.iam-identity-center",
+      "note": "Gives staff single sign-on to AWS accounts, with users and groups provisioned from Entra ID."
+    },
+    {
+      "id": "aws-dx",
+      "label": "AWS Direct Connect",
+      "icon": "aws.direct-connect",
+      "note": "A private circuit from the datacenter into the AWS hub network."
+    },
+    {
+      "id": "aws-vpn",
+      "label": "Site-to-Site VPN",
+      "icon": "aws.site-to-site-vpn",
+      "note": "Encrypted tunnels from AWS to Azure and Google Cloud over the internet."
+    },
+    {
+      "id": "aws-tgw",
+      "label": "Transit Gateway",
+      "icon": "aws.transit-gateway",
+      "note": "The AWS hub router that connects the application network with all hybrid and cross-cloud links."
+    },
+    {
+      "id": "eks",
+      "label": "EKS cluster",
+      "icon": "aws.elastic-kubernetes-service",
+      "note": "Runs the order-processing services that were already built on Kubernetes in AWS."
+    },
+    {
+      "id": "aws-rds",
+      "label": "RDS PostgreSQL",
+      "icon": "aws.rds",
+      "note": "The order database used by the services running on EKS."
+    },
+    {
+      "id": "aws-s3",
+      "label": "Export bucket",
+      "icon": "aws.simple-storage-service-bucket",
+      "note": "Receives nightly order exports for the finance team."
+    },
+    {
+      "id": "cloudwatch",
+      "label": "Amazon CloudWatch",
+      "icon": "aws.cloudwatch",
+      "note": "Collects AWS logs and metrics, which are forwarded to the central Log Analytics workspace."
+    },
+    {
+      "id": "gcp-iam",
+      "label": "Cloud IAM",
+      "icon": "gcp.identity-and-access-management",
+      "note": "Maps Entra ID identities to roles on the analytics project through workforce federation."
+    },
+    {
+      "id": "gcp-vpn",
+      "label": "Cloud VPN",
+      "icon": "gcp.cloud-vpn",
+      "note": "Ends the encrypted tunnel from AWS so analytics data can also flow between clouds."
+    },
+    {
+      "id": "gcp-interconnect",
+      "label": "Cloud Interconnect",
+      "icon": "gcp.cloud-interconnect",
+      "note": "A private connection from the datacenter straight into the analytics project."
+    },
+    {
+      "id": "gcs",
+      "label": "Landing bucket",
+      "icon": "gcp.cloud-storage",
+      "note": "Receives raw files from the datacenter before they are loaded into the warehouse."
+    },
+    {
+      "id": "bigquery",
+      "label": "BigQuery",
+      "icon": "gcp.bigquery",
+      "note": "The analytics warehouse that combines data from the datacenter and the order exports."
+    },
+    {
+      "id": "looker",
+      "label": "Looker",
+      "icon": "gcp.looker",
+      "note": "Gives analysts dashboards on top of BigQuery."
+    },
+    {
+      "id": "gcp-logging",
+      "label": "Cloud Logging",
+      "icon": "gcp.cloud-logging",
+      "note": "Collects Google Cloud audit logs, which are exported to the central Log Analytics workspace."
+    }
+  ],
+  "groups": [
+    {
+      "id": "onprem",
+      "label": "Contoso datacenter",
+      "provider": "onprem",
+      "kind": "datacenter",
+      "children": [
+        "onprem-core",
+        "onprem-fw"
+      ],
+      "note": "The existing datacenter."
+    },
+    {
+      "id": "tenant",
+      "label": "Contoso Entra tenant",
+      "provider": "azure",
+      "kind": "tenant",
+      "children": [
+        "entra",
+        "sub-connectivity",
+        "sub-app",
+        "sub-mgmt"
+      ],
+      "note": "The Azure tenant that also acts as the identity provider for AWS and Google Cloud."
+    },
+    {
+      "id": "sub-connectivity",
+      "label": "Connectivity subscription",
+      "provider": "azure",
+      "kind": "subscription",
+      "children": [
+        "vnet-hub"
+      ],
+      "note": "Owns the hub network."
+    },
+    {
+      "id": "vnet-hub",
+      "label": "Hub VNet 10.0.0.0/16",
+      "provider": "azure",
+      "kind": "vnet",
+      "children": [
+        "az-er-gw",
+        "az-vpn-gw",
+        "az-firewall"
+      ],
+      "note": "Central network for Azure."
+    },
+    {
+      "id": "sub-app",
+      "label": "Application subscription",
+      "provider": "azure",
+      "kind": "subscription",
+      "children": [
+        "vnet-app"
+      ],
+      "note": "Runs the web application."
+    },
+    {
+      "id": "vnet-app",
+      "label": "Application VNet 10.10.0.0/16",
+      "provider": "azure",
+      "kind": "vnet",
+      "children": [
+        "aks",
+        "az-sql",
+        "az-kv"
+      ],
+      "note": "Spoke network for the web application."
+    },
+    {
+      "id": "sub-mgmt",
+      "label": "Management subscription",
+      "provider": "azure",
+      "kind": "subscription",
+      "children": [
+        "law",
+        "sentinel"
+      ],
+      "note": "Central logging and security monitoring."
+    },
+    {
+      "id": "org-aws",
+      "label": "Contoso AWS Organization",
+      "provider": "aws",
+      "kind": "organization",
+      "children": [
+        "identity-center",
+        "acct-aws-net",
+        "acct-aws-app"
+      ],
+      "note": "Holds the AWS accounts."
+    },
+    {
+      "id": "acct-aws-net",
+      "label": "Shared network account",
+      "provider": "aws",
+      "kind": "account",
+      "children": [
+        "vpc-aws-hub"
+      ],
+      "note": "Owns the hybrid and cross-cloud links."
+    },
+    {
+      "id": "vpc-aws-hub",
+      "label": "Hub VPC 10.20.0.0/20",
+      "provider": "aws",
+      "kind": "vpc",
+      "children": [
+        "aws-dx",
+        "aws-vpn",
+        "aws-tgw"
+      ],
+      "note": "The network that all links attach to."
+    },
+    {
+      "id": "acct-aws-app",
+      "label": "Order processing account",
+      "provider": "aws",
+      "kind": "account",
+      "children": [
+        "vpc-aws-app",
+        "aws-s3",
+        "cloudwatch"
+      ],
+      "note": "Runs the order-processing services."
+    },
+    {
+      "id": "vpc-aws-app",
+      "label": "Application VPC 10.30.0.0/16",
+      "provider": "aws",
+      "kind": "vpc",
+      "children": [
+        "eks",
+        "aws-rds"
+      ],
+      "note": "Private network of the order services."
+    },
+    {
+      "id": "org-gcp",
+      "label": "contoso.com Organization",
+      "provider": "gcp",
+      "kind": "organization",
+      "children": [
+        "gcp-iam",
+        "proj-analytics"
+      ],
+      "note": "The Google Cloud organization."
+    },
+    {
+      "id": "proj-analytics",
+      "label": "Analytics project",
+      "provider": "gcp",
+      "kind": "project",
+      "children": [
+        "vpc-gcp",
+        "gcs",
+        "bigquery",
+        "looker",
+        "gcp-logging"
+      ],
+      "note": "Holds the analytics platform."
+    },
+    {
+      "id": "vpc-gcp",
+      "label": "Analytics VPC 10.40.0.0/20",
+      "provider": "gcp",
+      "kind": "vpc",
+      "children": [
+        "gcp-vpn",
+        "gcp-interconnect"
+      ],
+      "note": "Network for the hybrid links."
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-emp-entra",
+      "from": "employees",
+      "to": "entra",
+      "label": "Sign-in (OIDC)"
+    },
+    {
+      "id": "e-entra-idc",
+      "from": "entra",
+      "to": "identity-center",
+      "label": "SAML federation and SCIM"
+    },
+    {
+      "id": "e-entra-gcpiam",
+      "from": "entra",
+      "to": "gcp-iam",
+      "label": "OIDC federation"
+    },
+    {
+      "id": "e-core-fw",
+      "from": "onprem-core",
+      "to": "onprem-fw",
+      "label": "Internal traffic"
+    },
+    {
+      "id": "e-fw-er",
+      "from": "onprem-fw",
+      "to": "az-er-gw",
+      "label": "ExpressRoute"
+    },
+    {
+      "id": "e-fw-dx",
+      "from": "onprem-fw",
+      "to": "aws-dx",
+      "label": "Direct Connect"
+    },
+    {
+      "id": "e-fw-ic",
+      "from": "onprem-fw",
+      "to": "gcp-interconnect",
+      "label": "Cloud Interconnect"
+    },
+    {
+      "id": "e-er-fw",
+      "from": "az-er-gw",
+      "to": "az-firewall",
+      "label": "Inspected traffic"
+    },
+    {
+      "id": "e-azfw-aks",
+      "from": "az-firewall",
+      "to": "aks",
+      "label": "Allowed flows"
+    },
+    {
+      "id": "e-azfw-vpn",
+      "from": "az-firewall",
+      "to": "az-vpn-gw",
+      "label": "Inter-cloud traffic"
+    },
+    {
+      "id": "e-aks-sql",
+      "from": "aks",
+      "to": "az-sql",
+      "label": "TDS 1433"
+    },
+    {
+      "id": "e-aks-kv",
+      "from": "aks",
+      "to": "az-kv",
+      "label": "Reads secrets",
+      "style": "dashed"
+    },
+    {
+      "id": "e-azvpn-awsvpn",
+      "from": "az-vpn-gw",
+      "to": "aws-vpn",
+      "label": "IPsec VPN"
+    },
+    {
+      "id": "e-awsvpn-gcpvpn",
+      "from": "aws-vpn",
+      "to": "gcp-vpn",
+      "label": "IPsec HA VPN"
+    },
+    {
+      "id": "e-dx-tgw",
+      "from": "aws-dx",
+      "to": "aws-tgw",
+      "label": "Private virtual interface"
+    },
+    {
+      "id": "e-awsvpn-tgw",
+      "from": "aws-vpn",
+      "to": "aws-tgw",
+      "label": "VPN attachment"
+    },
+    {
+      "id": "e-tgw-eks",
+      "from": "aws-tgw",
+      "to": "eks",
+      "label": "Routed traffic"
+    },
+    {
+      "id": "e-eks-rds",
+      "from": "eks",
+      "to": "aws-rds",
+      "label": "PostgreSQL 5432"
+    },
+    {
+      "id": "e-eks-s3",
+      "from": "eks",
+      "to": "aws-s3",
+      "label": "Nightly export",
+      "style": "dashed"
+    },
+    {
+      "id": "e-ic-bq",
+      "from": "gcp-interconnect",
+      "to": "bigquery",
+      "label": "Private ingest"
+    },
+    {
+      "id": "e-gcs-bq",
+      "from": "gcs",
+      "to": "bigquery",
+      "label": "Batch load",
+      "style": "dashed"
+    },
+    {
+      "id": "e-bq-looker",
+      "from": "bigquery",
+      "to": "looker",
+      "label": "SQL queries"
+    },
+    {
+      "id": "e-cw-law",
+      "from": "cloudwatch",
+      "to": "law",
+      "label": "Log forwarding",
+      "style": "dashed"
+    },
+    {
+      "id": "e-gcplog-law",
+      "from": "gcp-logging",
+      "to": "law",
+      "label": "Log export",
+      "style": "dashed"
+    },
+    {
+      "id": "e-aks-law",
+      "from": "aks",
+      "to": "law",
+      "label": "Diagnostics",
+      "style": "dashed"
+    },
+    {
+      "id": "e-eks-cw",
+      "from": "eks",
+      "to": "cloudwatch",
+      "label": "Logs and metrics",
+      "style": "dashed"
+    },
+    {
+      "id": "e-law-sentinel",
+      "from": "law",
+      "to": "sentinel",
+      "label": "Security analytics"
+    }
+  ],
+  "assumptions": [
+    "Microsoft Entra ID is the master identity source, with SAML and SCIM towards AWS IAM Identity Center and OIDC workforce federation towards Google Cloud.",
+    "no official icon: Microsoft Entra ID (shown with a neutral security shape)",
+    "Each cloud has one region close to the datacenter, so cross-cloud latency stays low.",
+    "Cross-cloud application calls go through the provider-side gateways shown; no direct peering between clouds exists.",
+    "Each cloud keeps its own network ranges (10.0, 10.20, 10.30 and 10.40 blocks) and none overlap with the datacenter."
+  ],
+  "risks": [
+    "Three clouds triple the skills, tooling and processes the operations team has to maintain.",
+    "The central Log Analytics workspace becomes a dependency for security monitoring of all clouds.",
+    "VPN links between clouds depend on the internet and have lower, less predictable throughput than the private circuits.",
+    "Entra ID is a single point of failure for staff sign-in to all clouds."
+  ],
+  "openQuestions": [
+    "Which workloads are allowed to talk across clouds, so firewall and routing rules can be limited to them?",
+    "Is data residency required, so that some data must never leave a given cloud or region?",
+    "Who owns the identity federation setup and its yearly certificate renewals?",
+    "Should disaster recovery use a second region in one cloud or fail over to another cloud?"
+  ],
+  "securityNotes": [
+    "All identities come from Entra ID with multi-factor authentication; the other clouds hold no separate passwords for staff.",
+    "Cross-cloud traffic uses IPsec tunnels between provider gateways and passes the Azure firewall for inspection.",
+    "Each cloud keeps its own encryption keys and secrets service, so a key in one cloud cannot decrypt data in another.",
+    "Logs from all three clouds are forwarded to Sentinel, where one set of detection rules applies."
+  ],
+  "costNotes": [
+    "Data leaving a cloud is billed per gigabyte, so keeping chatty services in the same cloud avoids a large part of the bill.",
+    "ExpressRoute, Direct Connect and Cloud Interconnect have monthly port fees whether or not traffic flows.",
+    "VPN gateways in each cloud are billed per hour plus data transfer, which adds up for three links.",
+    "Log volume forwarded to the central workspace is billed per gigabyte ingested, so filtering noisy sources saves money."
+  ]
+}

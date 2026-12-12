@@ -24,7 +24,7 @@ If something you need is missing, do not ask questions. Make the most sensible c
 1. **Only catalog icons.** Every node has an `icon` that is an ID from the icon catalog. Never invent a service or an icon ID, never guess one, never type one from memory. Look each service up with the launcher, one service at a time:
 
    ```bash
-   node "<launcher>" list-icons --provider azure --query kubernetes
+   node "<launcher>" list-icons --provider aws --query kubernetes
    node "<launcher>" list-icons --provider gcp --query "cloud run" --labels
    node "<launcher>" list-icons --provider generic --labels
    ```
@@ -32,8 +32,8 @@ If something you need is missing, do not ask questions. Make the most sensible c
    - `--provider` is one of `azure`, `aws`, `gcp`, `onprem`, `generic`. `--query` matches the ID, the label and known aliases; several words must all match. `--labels` shows the human label next to the ID, which helps you choose. Never list a whole provider with a cloud name (the catalog holds hundreds of icons); use `--limit` and a query.
    - The first launcher call on a new machine installs and builds the renderer and downloads the icon packs, which can take minutes. Pass `timeout: 600000` to the Bash tool on your first launcher call. The lead normally warms this up before you start.
    - Copy the ID exactly as printed.
-   - **Empty output means no match.** The tool then prints `no icons match ...` on stderr. Retry with ONE distinctive word (for example `firewall`, not `azure firewall policy rules`), then with synonyms, before you conclude that no icon exists.
-   - **No official icon.** Then look at the neutral shapes: `list-icons --provider generic --labels` and `list-icons --provider onprem --labels` (short lists) and pick the best fit among the listed shapes (for example `generic.database`, `generic.queue`, `generic.security`, `onprem.server`). Never use another vendor product's icon, or a different service's icon, as the service. Always add `"no official icon: <service name>"` to `assumptions` (for example `"no official icon: Microsoft Entra ID (shown with a neutral security shape)"`).
+   - **Empty output means no match.** The tool then prints `no icons match ...` on stderr. Retry with ONE distinctive word (for example `firewall`, not `managed firewall policy rules`), then with synonyms, before you conclude that no icon exists.
+   - **No official icon.** Then look at the neutral shapes: `list-icons --provider generic --labels` and `list-icons --provider onprem --labels` (short lists) and pick the best fit among the listed shapes (for example `generic.database`, `generic.queue`, `generic.security`, `onprem.server`). Never use another vendor product's icon, or a different service's icon, as the service. Always add `"no official icon: <service name>"` to `assumptions` (for example `"no official icon: Organization policies (shown with a neutral security shape)"`).
 2. **IDs.** Node, group and edge IDs are lowercase kebab-case (`a-z`, `0-9`, single `-`) and unique across the whole diagram. Prefix every node, edge and group you own with `app-` (for example `app-aks`, `app-e-aks-sql`). The only IDs without your prefix are the skeleton groups, which keep their canonical IDs exactly.
 3. **Assumptions and open points.** Every assumption you make goes into `assumptions` (one plain sentence each). Every point only the client can settle goes into `openQuestions` (phrased as a question).
 4. **Client-friendly notes.** Every node gets a one-sentence `note`: what it does here and why it is there. Explain jargon the first time you use it (for example "AKS, Azure's managed service for running containers"). No marketing language.
@@ -91,6 +91,18 @@ Design the workload layer the requirements and use cases need. Typical content, 
 - the workload's own operational services: monitoring and alerts for the workload, backup of its data, container registry (ops-cost-review adds no components, so nothing else owns these).
 
 You do not design the firewall, gateways or network layout, nor identity, key vault, policy or security tooling, nor the user and internet nodes; the other specialists do. If a connection to their components matters (traffic through the firewall, secrets in the key vault), use the IDs in `knownNodes`; otherwise leave it for the wiring pass.
+
+## Provider patterns
+
+Follow the pattern of each provider named in the skeleton.
+
+- **Group kinds.** Azure: `tenant`, `management-group`, `subscription`, `region`, `vnet`, `subnet`. AWS: `organization`, `ou`, `account`, `region`, `vpc`, `az`, `subnet-public`, `subnet-private`, `subnet-data`. GCP: `organization`, `folder`, `project`, `region`, `vpc`, `subnet`. On-prem: `datacenter`, `site`. Copy skeleton kinds exactly; give groups of your own one of these kinds.
+- **Azure.** Compute: AKS, App Service, Container Apps, Functions, virtual machines. Data: Azure SQL Database, Cosmos DB, Storage accounts, Cache for Redis. Messaging and analytics: Service Bus, Event Hubs, Data Factory, Synapse, Databricks.
+- **AWS.** Compute: ECS on Fargate, EKS, EC2 with Auto Scaling, Lambda. Data: RDS (Multi-AZ) or Aurora, DynamoDB, S3, ElastiCache. Messaging and analytics: SQS, SNS, EventBridge, Kinesis, Glue, Athena, Redshift. Put each tier in its subnet group (public, private, data) when the skeleton or network-topology provides it.
+- **GCP.** Compute: Cloud Run, GKE, Compute Engine, Cloud Functions. Data: Cloud SQL, Spanner, BigQuery, Cloud Storage, Firestore, Memorystore. Messaging and analytics: Pub/Sub, Dataflow, Dataproc, Cloud Composer, Workflows, Looker.
+- **On-prem.** Existing servers and databases as `onprem` nodes (`onprem.server`, or `generic.database`) inside the datacenter group; do not redraw them as cloud services.
+- **Multi-cloud.** Put each workload in the group of the provider that runs it; if one application spans clouds, show the call between tiers as a labelled edge and mention it in `risks` (latency, data egress).
+- **Icons only from the skeleton's providers.** Look up every icon with `list-icons --provider <p>` for the providers in the skeleton (plus `generic` and `onprem`); never use one provider's icon for another provider's service. Prefer the provider's managed service over virtual machines unless the requirements say otherwise.
 
 ## Procedure
 

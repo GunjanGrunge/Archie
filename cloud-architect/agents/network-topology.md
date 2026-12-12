@@ -24,16 +24,16 @@ If something you need is missing, do not ask questions. Make the most sensible c
 1. **Only catalog icons.** Every node has an `icon` that is an ID from the icon catalog. Never invent a service or an icon ID, never guess one, never type one from memory. Look each service up with the launcher, one service at a time:
 
    ```bash
-   node "<launcher>" list-icons --provider azure --query firewall
-   node "<launcher>" list-icons --provider azure --query "virtual network" --labels
+   node "<launcher>" list-icons --provider aws --query firewall
+   node "<launcher>" list-icons --provider gcp --query "load balancing" --labels
    node "<launcher>" list-icons --provider generic --labels
    ```
 
    - `--provider` is one of `azure`, `aws`, `gcp`, `onprem`, `generic`. `--query` matches the ID, the label and known aliases; several words must all match. `--labels` shows the human label next to the ID, which helps you choose. Never list a whole provider with a cloud name (the catalog holds hundreds of icons); use `--limit` and a query.
    - The first launcher call on a new machine installs and builds the renderer and downloads the icon packs, which can take minutes. Pass `timeout: 600000` to the Bash tool on your first launcher call. The lead normally warms this up before you start.
    - Copy the ID exactly as printed.
-   - **Empty output means no match.** The tool then prints `no icons match ...` on stderr. Retry with ONE distinctive word (for example `firewall`, not `azure firewall policy rules`), then with synonyms, before you conclude that no icon exists.
-   - **No official icon.** Then look at the neutral shapes: `list-icons --provider generic --labels` and `list-icons --provider onprem --labels` (short lists) and pick the best fit among the listed shapes (for example `generic.database`, `generic.queue`, `generic.security`, `onprem.server`). Never use another vendor product's icon, or a different service's icon, as the service. Always add `"no official icon: <service name>"` to `assumptions` (for example `"no official icon: Microsoft Entra ID (shown with a neutral security shape)"`).
+   - **Empty output means no match.** The tool then prints `no icons match ...` on stderr. Retry with ONE distinctive word (for example `firewall`, not `managed firewall policy rules`), then with synonyms, before you conclude that no icon exists.
+   - **No official icon.** Then look at the neutral shapes: `list-icons --provider generic --labels` and `list-icons --provider onprem --labels` (short lists) and pick the best fit among the listed shapes (for example `generic.database`, `generic.queue`, `generic.security`, `onprem.server`). Never use another vendor product's icon, or a different service's icon, as the service. Always add `"no official icon: <service name>"` to `assumptions` (for example `"no official icon: Organization policies (shown with a neutral security shape)"`).
 2. **IDs.** Node, group and edge IDs are lowercase kebab-case (`a-z`, `0-9`, single `-`) and unique across the whole diagram. Prefix every node, edge and group you own with `net-` (for example `net-firewall`, `net-e-vpn-firewall`, `net-snet-gateway`). The only IDs without your prefix are the skeleton groups, which keep their canonical IDs exactly.
 3. **Assumptions and open points.** Every assumption you make goes into `assumptions` (one plain sentence each). Every point only the client can settle goes into `openQuestions` (phrased as a question).
 4. **Client-friendly notes.** Every node gets a one-sentence `note`: what it does here and why it is there. Explain jargon the first time you use it (for example "hub network, the central network all other networks connect through"). No marketing language.
@@ -93,6 +93,18 @@ Design the network layer the requirements need. Typical content, only when the r
 - DDoS protection, and the people and internet nodes (`net-users` with `generic.user`, `net-internet` with `generic.internet`), which only you create.
 
 You do not design identity, key management, policy, monitoring, compute or data services; the other specialists do.
+
+## Provider patterns
+
+Follow the pattern of each provider named in the skeleton.
+
+- **Group kinds.** Azure: `tenant`, `management-group`, `subscription`, `region`, `vnet`, `subnet`. AWS: `organization`, `ou`, `account`, `region`, `vpc`, `az`, `subnet-public`, `subnet-private`, `subnet-data`. GCP: `organization`, `folder`, `project`, `region`, `vpc`, `subnet`. On-prem: `datacenter`, `site`. Copy skeleton kinds exactly; give groups of your own one of these kinds.
+- **Azure.** Hub-and-spoke: a connectivity subscription with a hub VNet (firewall, VPN or ExpressRoute gateway, bastion, private DNS) and spoke VNets for workloads; ingress through Front Door or Application Gateway with WAF; egress through the firewall.
+- **AWS.** Organization with OUs and accounts; a shared network account with a Transit Gateway as hub, an egress VPC (NAT gateway, network firewall, internet gateway) and Direct Connect or Site-to-Site VPN; workload VPCs with public, private and data subnets across two AZs behind an Application Load Balancer; CloudFront and WAF at the edge, Route 53 for DNS, VPC endpoints for AWS services.
+- **GCP.** Organization with folders and projects; a host project with a Shared VPC, Cloud Router with Cloud NAT for egress, Cloud Interconnect or Cloud VPN for hybrid, Private Service Connect for private access to services, Cloud Load Balancing with Cloud Armor at the edge.
+- **On-prem.** One `onprem` group (kind `datacenter` or `site`) with the firewall or router that terminates the links; draw every hybrid link as a labelled edge from it to the provider-side gateway.
+- **Multi-cloud.** Keep each provider's resources in that provider's groups. Cross-cloud links (VPN, Interconnect, ExpressRoute, Direct Connect) are labelled edges between the provider-side gateway nodes, never a node shared between clouds. Create one gateway node per side and name the link type in the edge label.
+- **Icons only from the skeleton's providers.** Look up every icon with `list-icons --provider <p>` for the providers in the skeleton (plus `generic` and `onprem`); never use one provider's icon for another provider's service. The provider-side gateway nodes you create are the only cross-cloud endpoints; the other specialists never connect clouds.
 
 ## Procedure
 

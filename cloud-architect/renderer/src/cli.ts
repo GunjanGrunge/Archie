@@ -364,11 +364,26 @@ async function listIcons(args: string[]): Promise<number> {
 
   const tokens = [options.get("query") ?? "", ...positional].join(" ").toLowerCase().split(/\s+/).filter(Boolean);
   const aliases = tokens.length ? aliasesById(catalog) : new Map<string, string[]>();
-  const matches = catalog.list(provider as ProviderName).filter((e) => {
-    if (!tokens.length) return true;
-    const hay = [e.id, e.label, ...(aliases.get(e.id) ?? [])].join(" ").toLowerCase();
-    return tokens.every((t) => hay.includes(t));
-  });
+  const words = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  /** 0 = the token is the whole ID (or its part after the provider), 1 = a word or word start in the ID, label or alias, 2 = any other substring, undefined = no match. */
+  const tokenRank = (e: { id: string; label: string }, t: string): 0 | 1 | 2 | undefined => {
+    const id = e.id.toLowerCase();
+    if (id === t || id.slice(id.indexOf(".") + 1) === t) return 0;
+    const names = [e.id, e.label, ...(aliases.get(e.id) ?? [])];
+    if (names.some((n) => words(n).some((w) => w.startsWith(t)))) return 1;
+    const hay = names.join(" ").toLowerCase();
+    return hay.includes(t) ? 2 : undefined;
+  };
+  // Ranked by relevance (the worst-ranked word of the query decides), then by ID: the catalog list is already ID-sorted and the sort is stable.
+  const ranked = catalog
+    .list(provider as ProviderName)
+    .map((e) => {
+      const ranks = tokens.map((t) => tokenRank(e, t));
+      return { e, rank: ranks.some((r) => r === undefined) ? undefined : Math.max(0, ...(ranks as number[])) };
+    })
+    .filter((x) => !tokens.length || x.rank !== undefined);
+  if (tokens.length) ranked.sort((a, b) => (a.rank as number) - (b.rank as number));
+  const matches = ranked.map((x) => x.e);
   if (matches.length === 0 && tokens.length) {
     console.warn(`no icons match "${tokens.join(" ")}" for ${provider}`);
     return 0;
@@ -829,9 +844,28 @@ async function diff(args: string[]): Promise<number> {
   return 0;
 }
 
+/** Longest title read from a `slug --file` file (bytes). */
+const SLUG_FILE_MAX_BYTES = 1024;
+
 async function slugCommand(args: string[]): Promise<number> {
-  const { positional } = parseArgs(args, []);
-  if (positional.length !== 1) throw new UsageError('expected exactly one argument: quote the title, e.g. slug "Contoso landing zone"', true);
+  const { positional, options } = parseArgs(args, ["file"]);
+  const file = options.get("file");
+  if (file !== undefined) {
+    if (positional.length) throw new UsageError("give either --file <path> or a title, not both", true);
+    let bytes: Buffer;
+    try {
+      bytes = readFileSync(file);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      console.error(`Cannot read the title file "${file}": ${code === "ENOENT" ? "file not found" : code === "EISDIR" ? "it is a folder" : (err as Error).message}`);
+      return EXIT_USAGE;
+    }
+    // First line only, UTF-8 with or without a BOM, at most 1 KB (a cut inside a character is harmless: the slug is ASCII).
+    const text = new TextDecoder("utf-8").decode(bytes.subarray(0, SLUG_FILE_MAX_BYTES)).replace(/^\uFEFF/, "");
+    console.log(folderSlug(text.split(/\r?\n/)[0]));
+    return 0;
+  }
+  if (positional.length !== 1) throw new UsageError('expected exactly one argument: quote the title, e.g. slug "Contoso landing zone", or read it from a file with slug --file <path>', true);
   console.log(folderSlug(positional[0]));
   return 0;
 }
@@ -839,7 +873,7 @@ async function slugCommand(args: string[]): Promise<number> {
 const commands: Record<string, Command> = {
   slug: {
     summary: "Print the ASCII folder slug for a diagram title (used for diagrams/<slug>/)",
-    usage: "slug <title>",
+    usage: "slug --file <title.txt> | slug <title>",
     run: slugCommand,
   },
   diff: {
@@ -858,7 +892,7 @@ const commands: Record<string, Command> = {
     run: validate,
   },
   "list-icons": {
-    summary: "List catalog icon IDs of one provider (sorted), optionally filtered",
+    summary: "List catalog icon IDs of one provider (ranked by relevance, then ID), optionally filtered",
     usage: "list-icons --provider <azure|aws|gcp|onprem|generic> [--query <text>] [--limit <n>] [--labels] [--cache-dir <dir>]",
     run: listIcons,
   },

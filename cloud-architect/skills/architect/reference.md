@@ -2,7 +2,7 @@
 
 ## Folder slug
 
-The folder name comes from `node "<launcher>" slug "<title>"`; never derive it by hand. The rules (also used by the `export-diagram` skill): ASCII only, no transliteration (a letter outside `a-z` and `0-9` counts as a separator, so "Überprüfung" gives `berpr-fung`); lowercase; every run of other characters becomes one hyphen; no path separators, dots, or leading or trailing hyphens; at most 60 characters; `diagram` when nothing is left (a blank title, or one in a script such as 日本語); a Windows reserved name (`con`, `prn`, `aux`, `nul`, `com1` to `com9`, `lpt1` to `lpt9`) gets `-diagram` appended. Collision rules (`<slug>-2`, reuse, cancel) apply after this. The rendered FILE names (`<name>.png`) follow a different rule that keeps Unicode letters; read the paths `render` prints.
+The folder name comes from `node "<launcher>" slug --file ".slug-input.txt"` (the title is written to that file with the Write tool, first line only, at most 1 KB: never on the command line); never derive it by hand. The rules (also used by the `export-diagram` skill): ASCII only, no transliteration (a letter outside `a-z` and `0-9` counts as a separator, so "Überprüfung" gives `berpr-fung`); lowercase; every run of other characters becomes one hyphen; no path separators, dots, or leading or trailing hyphens; at most 60 characters; `diagram` when nothing is left (a blank title, or one in a script such as 日本語); a Windows reserved name (`con`, `prn`, `aux`, `nul`, `com1` to `com9`, `lpt1` to `lpt9`) gets `-diagram` appended. Collision rules (`<slug>-2`, reuse, cancel) apply after this. The rendered FILE names (`<name>.png`) follow a different rule that keeps Unicode letters; read the paths `render` prints.
 
 ## Skeleton file
 

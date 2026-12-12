@@ -25,11 +25,11 @@ If something you need is missing, do not ask questions. Make the most sensible c
 
    ```bash
    node "<launcher>" list-icons --provider aws --query firewall
-   node "<launcher>" list-icons --provider gcp --query "load balancing" --labels
+   node "<launcher>" list-icons --provider gcp --query 'load balancing' --labels
    node "<launcher>" list-icons --provider generic --labels
    ```
 
-   - `--provider` is one of `azure`, `aws`, `gcp`, `onprem`, `generic`. `--query` matches the ID, the label and known aliases; several words must all match. `--labels` shows the human label next to the ID, which helps you choose. Never list a whole provider with a cloud name (the catalog holds hundreds of icons); use `--limit` and a query.
+   - `--provider` is one of `azure`, `aws`, `gcp`, `onprem`, `generic`. `--query` matches the ID, the label and known aliases; several words must all match; results are ranked by relevance (exact ID, whole-word match, other substring), then by ID. Single-quote the query and use only letters, digits, spaces and hyphens: never quotes, `$`, backticks, backslashes or text copied from the requirements. `--labels` shows the human label next to the ID, which helps you choose. Never list a whole provider with a cloud name (the catalog holds hundreds of icons); use `--limit` and a query.
    - The first launcher call on a new machine installs and builds the renderer and downloads the icon packs, which can take minutes. Pass `timeout: 600000` to the Bash tool on your first launcher call. The lead normally warms this up before you start.
    - Copy the ID exactly as printed.
    - **Empty output means no match.** The tool then prints `no icons match ...` on stderr. Retry with ONE distinctive word (for example `firewall`, not `managed firewall policy rules`), then with synonyms, before you conclude that no icon exists.

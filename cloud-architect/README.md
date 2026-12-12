@@ -86,11 +86,11 @@ node renderer/bin/cloud-architect.mjs <command> [options]
 | `setup-icons --from-zip <azure\|aws\|gcp> <file.zip> [--cache-dir <dir>]` | Install a manually downloaded vendor zip (behind a proxy, or when a URL has changed). See [Icon packs](#icon-packs). |
 | `validate <diagram.json> [--cache-dir <dir>]` | Check a diagram against the schema, references and icon catalog. Unknown icon IDs are warnings; everything else is an error. |
 | `render <diagram.json> --out <dir> [--formats png,jpeg,html,pptx] [--cache-dir <dir>]` | Lay out and render. Default is all four formats; `jpg` is accepted for `jpeg`. Prints the files written. |
-| `list-icons --provider <azure\|aws\|gcp\|onprem\|generic> [--query <text>] [--limit <n>] [--labels] [--cache-dir <dir>]` | List catalog icon IDs of one provider, sorted, optionally filtered. |
+| `list-icons --provider <azure\|aws\|gcp\|onprem\|generic> [--query <text>] [--limit <n>] [--labels] [--cache-dir <dir>]` | List catalog icon IDs of one provider, optionally filtered; matches are ranked by relevance (exact ID, whole-word match, other substring), then by ID. |
 | `merge --out <diagram.json> --meta <meta.json> [--skeleton <skeleton.json>] <fragment.json>... [--cache-dir <dir>]` | Merge fragments into one validated diagram. With `--skeleton` it fails if any skeleton group, its nesting or a promised node is missing. |
 | `check-fragment <fragment.json> [--skeleton <skeleton.json>] [--prefix <net-\|sec-\|app->] [--cache-dir <dir>]` | Check one specialist fragment (shape, IDs, icons, references, skeleton and prefix rules) without writing anything. |
 | `diff <a.json> <b.json>` | List added, removed and changed nodes, groups and edges, with old and new values. |
-| `slug <title>` | Print the ASCII folder slug used for `diagrams/<slug>/`. |
+| `slug --file <title.txt>` (or `slug <title>`) | Print the ASCII folder slug used for `diagrams/<slug>/`. The skills use the file form (the title is its first line, at most 1 KB) so that user text never reaches a shell command line. |
 | `--help` | List the commands. |
 
 Exit codes: `0` success; `1` invalid diagram or fragment, or an unexpected error; `2` usage error or unreadable input; `3` icon setup failed (no icon pack at all could be installed, or a provider you asked for has none); `4` is returned by the launcher itself when the first-run setup (npm install or build) failed.
@@ -98,7 +98,7 @@ Exit codes: `0` success; `1` invalid diagram or fragment, or an unexpected error
 Examples (run from your project folder, with the launcher path adjusted to where the plugin lives; the last two need an existing `diagram.json`; add `--cache-dir <dir>` if the icons are in a non-default folder):
 
 ```
-node renderer/bin/cloud-architect.mjs slug "Contoso landing zone"
+node renderer/bin/cloud-architect.mjs slug --file title.txt        # title.txt holds "Contoso landing zone"
 node renderer/bin/cloud-architect.mjs list-icons --provider azure --query firewall
 node renderer/bin/cloud-architect.mjs validate diagrams/contoso-landing-zone/diagram.json
 node renderer/bin/cloud-architect.mjs render diagrams/contoso-landing-zone/diagram.json --formats png,html --out diagrams/contoso-landing-zone/

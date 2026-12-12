@@ -307,7 +307,7 @@ describe("fix round 1: names, plugin root, revisions, data-not-instructions, edi
     expect(t).toMatch(/Trust `problems` and `unservedUseCases` over `status`/);
     expect(t).toMatch(/exactly as you gave it/);
     expect(t).toMatch(/client-ready/);
-    expect(t).toMatch(/split into views/);
+    expect(t).toMatch(/render \.\.\. --view net/);
     expect(t).toContain("`pwd`");
   });
 });
@@ -366,11 +366,11 @@ describe("fix round 2: delimiters, skeleton update, slug, launcher path", () => 
   });
 
   it("slug: the lead calls the slug command; one canonical rule set", () => {
-    expect(architect.body).toContain('node "<launcher>" slug "<title>"');
+    expect(architect.body).toContain('node "<launcher>" slug --file ".slug-input.txt"');
     expect(architect.body).toMatch(/never re-derive it by hand/);
     expect(reference).toMatch(/## Folder slug/);
     for (const w of ["ASCII", "60 characters", "`diagram`", "`-diagram`", "no transliteration"]) expect(reference, w).toContain(w);
-    expect(exporter.body).toContain('slug "<title>"');
+    expect(exporter.body).toContain('slug --file ".slug-input.txt"');
     expect(exporter.body).toMatch(/Folder slug/);
   });
 

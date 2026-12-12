@@ -182,7 +182,7 @@ Worked network-topology fragment for it:
     {"id": "region-eu", "label": "europe-west4", "provider": "gcp", "kind": "region", "children": []}
   ],
   "edges": [
-    {"id": "net-e-dc-interconnect", "from": "net-onprem-dc", "to": "net-interconnect", "label": "VLAN attachment"},
+    {"id": "net-e-dc-interconnect", "from": "net-onprem-dc", "to": "net-interconnect", "label": "Private connectivity"},
     {"id": "net-e-interconnect-router", "from": "net-interconnect", "to": "net-router", "label": "BGP routes"},
     {"id": "net-e-router-psc", "from": "net-router", "to": "net-psc", "label": "Private routes"},
     {"id": "net-e-router-nat", "from": "net-router", "to": "net-nat", "label": "NAT configuration", "style": "dashed"},
@@ -238,7 +238,7 @@ Multi-cloud (three providers side by side; the cross-cloud links are `net-` know
 }
 ```
 
-Link rule for such a diagram: `net-az-vpn-gateway` to `net-aws-vpn` is an edge labelled `IPsec VPN`; `net-onprem-firewall` to `net-az-expressroute-circuit` is labelled `ExpressRoute` (Direct Connect and the AWS VPN attach to the shared network account, not to a VPC); a shared identity is an edge `sec-entra-id` to `sec-aws-identity-center` labelled `SAML federation and SCIM`.
+Link rule for such a diagram: `net-az-vpn-gateway` to `net-aws-vpn` is an edge labelled `IPsec VPN`; `net-onprem-firewall` to `net-az-expressroute-circuit` is labelled `ExpressRoute` (Direct Connect and the AWS VPN attach to the shared network account, not to a VPC); the ExpressRoute circuit ends on an ExpressRoute gateway in the hub VNet (`azure.virtual-network-gateway`), which then connects to the firewall, never the circuit straight to the firewall; a shared identity is an edge `sec-entra-id` to `sec-aws-identity-center` labelled `SAML federation and SCIM`.
 
 ## Views
 

@@ -531,3 +531,16 @@ describe("the pipeline the architect skill prescribes", () => {
     expect(d2.out).toMatch(/^~ group sub-connectivity children: /m);
   });
 });
+
+describe("architect step 7 lists every composer field of the contract", () => {
+  it("each field named in the composer contract entry appears in step 7", () => {
+    const body = skill("architect").body;
+    const contract = section(body, "Agent input contract");
+    const entry = contract.split("\n").find((l) => l.startsWith("- `composer`"))!;
+    const fields = [...entry.matchAll(/`(launcher|FRAGMENTS|META|SKELETON|OUTPUT)`/g)].map((m) => m[1]);
+    expect(new Set(fields)).toEqual(new Set(["launcher", "FRAGMENTS", "META", "SKELETON", "OUTPUT"]));
+    const step7 = body.split("\n").find((l) => l.startsWith("7. **Composer.**"))!;
+    for (const f of fields) expect(step7, f).toContain(`\`${f}\``);
+    expect(step7).toMatch(/working folder/);
+  });
+});

@@ -1,3 +1,4 @@
+import { displayAssumption } from "./html.js";
 import PptxModule from "pptxgenjs";
 import type { Diagram } from "../schema.js";
 
@@ -373,7 +374,7 @@ export async function toPptx(d: Diagram, png: Buffer, numbering: Record<string, 
   }
 
   // Assumptions and open questions
-  listSlides(pres, "Assumptions and open questions", [...section("Assumptions", d.assumptions), ...section("Open questions", d.openQuestions)]);
+  listSlides(pres, "Assumptions and open questions", [...section("Assumptions", d.assumptions.map(displayAssumption)), ...section("Open questions", d.openQuestions)]);
 
   // Next steps: plain derivation from open questions and risks, max 6 bullets
   const steps = [...d.openQuestions.map((q) => `Resolve: ${q}`), ...d.risks.map((r) => `Mitigate: ${r}`)].slice(0, 6);

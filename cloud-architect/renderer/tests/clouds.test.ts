@@ -492,6 +492,12 @@ describe("truthful relationships", () => {
     const d = fixtures["multicloud-hybrid"];
     const { ancestors } = parentMap(d);
     expect(d.nodes.some((x) => x.icon === "azure.expressroute-circuit")).toBe(true);
+    // the circuit terminates on an ExpressRoute gateway in the hub VNet, never straight on the firewall
+    const circuit = d.nodes.find((x) => x.icon === "azure.expressroute-circuit")!;
+    const out = d.edges.filter((e) => e.from === circuit.id).map((e) => d.nodes.find((x) => x.id === e.to)!);
+    expect(out.map((x) => x.icon)).toEqual(["azure.virtual-network-gateway"]);
+    expect(out[0].label).toMatch(/ExpressRoute gateway/);
+    expect(d.edges.some((e) => e.from === out[0].id && d.nodes.find((x) => x.id === e.to)!.icon === "azure.firewall")).toBe(true);
     const idc = d.nodes.find((x) => x.icon === "aws.iam-identity-center")!;
     expect(ancestors(idc.id)[0].kind).toBe("account");
     expect(ancestors(idc.id)[0].label).toMatch(/management/i);

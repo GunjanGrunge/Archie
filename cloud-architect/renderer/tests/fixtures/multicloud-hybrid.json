@@ -48,6 +48,12 @@
       "note": "The private circuit from the datacenter to Azure, which ends in the hub network through an ExpressRoute gateway."
     },
     {
+      "id": "er-gateway",
+      "label": "ExpressRoute gateway",
+      "icon": "azure.virtual-network-gateway",
+      "note": "Ends the ExpressRoute circuit inside the hub network and passes its traffic on to the firewall."
+    },
+    {
       "id": "az-vpn-gw",
       "label": "VPN gateway",
       "icon": "azure.virtual-network-gateway",
@@ -234,6 +240,7 @@
       "provider": "azure",
       "kind": "vnet",
       "children": [
+        "er-gateway",
         "az-vpn-gw",
         "az-firewall"
       ],
@@ -412,8 +419,14 @@
       "label": "Cloud Interconnect"
     },
     {
-      "id": "e-er-fw",
+      "id": "e-er-gw",
       "from": "az-er-circuit",
+      "to": "er-gateway",
+      "label": "Private peering"
+    },
+    {
+      "id": "e-gw-fw",
+      "from": "er-gateway",
       "to": "az-firewall",
       "label": "Inspected traffic"
     },

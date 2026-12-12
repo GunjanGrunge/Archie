@@ -339,6 +339,25 @@ function stable(v: unknown): string {
   return JSON.stringify(v);
 }
 
+/**
+ * The lead escapes every `<` as `&lt;` when it pastes user text into agent messages (a transport safety for
+ * the `<requirements>` delimiter), and the composer copies META as it received it. `merge` restores the `<`
+ * in the strings META supplies, so the diagram carries what the user wrote. Only `&lt;` is decoded (never
+ * `&amp;` or other entities): a literal `&lt;` the user really wants must be written `&amp;lt;` in META.
+ * Fragment strings are never decoded.
+ */
+const META_TEXT_KEYS = ["title", "summary", "requirements", "useCases", ...LIST_KEYS] as const;
+function decodeMetaTransport(meta: Record<string, unknown>): Record<string, unknown> {
+  const dec = (v: unknown) => (typeof v === "string" ? v.replace(/&lt;/g, "<") : v);
+  const out = { ...meta };
+  for (const key of META_TEXT_KEYS) {
+    const v = out[key];
+    if (v === undefined) continue;
+    out[key] = Array.isArray(v) ? v.map(dec) : dec(v);
+  }
+  return out;
+}
+
 interface Source {
   file: string;
   data: Record<string, unknown>;
@@ -387,7 +406,7 @@ async function merge(args: string[]): Promise<number> {
         if (!(FRAGMENT_KEYS as readonly string[]).includes(key)) console.warn(`warning unknown-key ${file} ${key}: ignored (not a fragment key)`);
       }
     }
-    sources.push({ file, data: input.value });
+    sources.push({ file, data: what === "meta" ? decodeMetaTransport(input.value) : input.value });
   }
   const meta = sources[0].data;
 

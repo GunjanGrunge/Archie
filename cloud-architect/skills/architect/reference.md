@@ -308,6 +308,8 @@ PROBLEM_TEXT. How: FIX_TEXT.
 Your previous fragment is at OUTPUT: read it first and change only what the fix needs.
 ```
 
+The `&lt;` escape is for transport only: `merge` restores `<` in the `META` text (title, summary, requirements, use cases) when it writes `diagram.json`; fragment text is never decoded, so specialists write a plain `<` in their own notes (JSON strings may contain it).
+
 Keep the other fields unchanged so it rewrites its own `OUTPUT` file with stable IDs. When the fix adds a node to `network-topology`, tell it which `knownNodes` the other agents rely on.
 
 ### Rebuilding after a large change

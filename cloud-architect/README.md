@@ -1,0 +1,189 @@
+# cloud-architect
+
+A Claude Code plugin that turns a conversation about requirements into a solution architecture diagram for Azure, AWS, Google Cloud, on-premises or multi-cloud estates, and renders it to PNG, JPEG, an interactive HTML page and a PowerPoint deck. It is written for solution architects who want a fast, reviewable first draft (a landing zone, a hub-and-spoke network, a data platform) that they then tidy up and check against the client's real constraints. It uses the official vendor icon sets, which it downloads on first use; it does not bundle them.
+
+The result is a first draft for architect review. It is not a substitute for design review. See [Limits](#limits).
+
+## Requirements
+
+- Claude Code.
+- Node.js 20 or newer (with npm) on the PATH.
+- Internet access once, on the first run: the plugin installs and builds its renderer (`npm ci` and `tsc`), and downloads the official icon packs from the vendors' sites. Afterwards it works offline, except for the model conversation itself.
+
+## Install and try it locally
+
+To load the plugin from a local folder without installing it, start Claude Code with the plugin directory:
+
+```
+claude --plugin-dir /path/to/cloud-architect
+```
+
+where `/path/to/cloud-architect` is this folder (the one that contains `.claude-plugin/plugin.json`). For installing from a marketplace or other options, see the Claude Code plugin documentation.
+
+The first command that runs the renderer takes a few minutes while it installs dependencies, builds, and downloads the icon packs (roughly 15 to 20 MB of zip files). The `/architect` skill does this warm-up once, before it starts any agent, and tells you so.
+
+## Usage
+
+### Create a diagram: `/architect`
+
+Run `/architect` (or just ask for a solution architecture diagram) and describe what you need. A realistic first message:
+
+```
+/architect Azure landing zone for Contoso: hub-and-spoke, connectivity and
+application subscriptions, an AKS-based orders API behind Application Gateway
+with WAF, Key Vault, SQL with private endpoints, hybrid connectivity to a data
+centre over ExpressRoute, central logging. I want PNG and PowerPoint.
+```
+
+What happens:
+
+1. **Requirements.** The lead asks a small number of questions, one at a time, only for what it cannot infer: target cloud(s), use cases, scale, compliance, connectivity, and which output formats you want. It keeps a list of the assumptions it makes. If you point it at a requirements document it reads it as data.
+2. **Confirmation.** It restates title, requirements, use cases, clouds and assumptions and asks you to confirm. Nothing is created and no agent runs until you agree.
+3. **Folder and skeleton.** It creates `diagrams/<slug>/` in your current directory, writes `requirements.md`, and writes a small `fragments/skeleton.json`: the shared groups (for example tenant, subscriptions, VNets) and the node IDs it promises each specialist.
+4. **Specialists in parallel.** Three agents run at the same time and each writes one JSON fragment: `network-topology`, `identity-security` and `compute-data`. Then `ops-cost-review` reads those three and adds operations, monitoring, cost and risk notes.
+5. **Composer.** The `composer` agent merges the four fragments with the `merge --skeleton` command, adds a small wiring pass (edges between existing nodes only), and reports problems. If something is missing, the lead re-runs only the owning agents, at most two fix cycles in total.
+6. **Validate and render.** The lead runs `validate` and then `render` for the formats you asked for.
+7. **Summary.** You get the file paths, a short architecture summary, assumptions, risks, open questions, components that have no official icon, anything the fix cycles could not resolve, and the honest limits. It offers to simplify, split into views (network, identity, application), or export other formats.
+
+Output, in `diagrams/<slug>/` under your current working directory:
+
+| File | What |
+| --- | --- |
+| `diagram.json` | The diagram itself: nodes, groups, edges, notes, assumptions, risks. The source of every export. |
+| `requirements.md` | The confirmed brief. |
+| `fragments/` | The specialists' fragments, `skeleton.json`, the composer's working files. Kept so a later change can reuse them. |
+| `<title>.png`, `<title>.jpeg` | Raster images. |
+| `<title>.html` | A single self-contained page: the diagram plus a panel with numbered explanations; hovering or clicking a component highlights its explanation. |
+| `<title>.pptx` | A deck: title and summary, the diagram, requirements and use cases, component walkthrough, security and compliance, cost and risks, assumptions and open questions. |
+
+The file name comes from the diagram title and keeps Unicode letters; the lead reads the exact paths from the `render` output.
+
+### Export other formats or make small edits: `export-diagram`
+
+Ask in plain words ("give me the deck", "export as JPEG", "rename the firewall", "remove the sandbox subscription"). The `export-diagram` skill re-renders `diagram.json` in the formats you name and applies small edits (up to about 10 components) directly to `diagram.json`, with a rolling backup `diagram.json.bak` and a log in `edits.md`. Larger changes (a new cloud, a DR region) go through the specialists again and produce `diagram.next.json` plus a `diff`, so hand edits are never overwritten silently.
+
+The diagram format has no size, colour or emphasis fields; layout is automatic and cannot be edited.
+
+## Supported clouds
+
+Azure, AWS, Google Cloud, on-premises (a built-in datacentre/server/firewall shape set) and multi-cloud or hybrid designs, where each provider gets its own group tree and the clouds are joined by labelled edges between gateway nodes. Components without an official icon (for example a plain Entra ID tenant in the Azure pack) are drawn as neutral generic shapes and listed as assumptions starting `no official icon`.
+
+## Command-line tool
+
+The skills and agents call one launcher, which you can also run yourself:
+
+```
+node renderer/bin/cloud-architect.mjs <command> [options]
+```
+
+| Command | What it does |
+| --- | --- |
+| `setup-icons [--cache-dir <dir>]` | Download and prepare the official icon packs into the cache (no-op for packs already installed). |
+| `validate <diagram.json> [--cache-dir <dir>]` | Check a diagram against the schema, references and icon catalog. Unknown icon IDs are warnings; everything else is an error. |
+| `render <diagram.json> --out <dir> [--formats png,jpeg,html,pptx] [--cache-dir <dir>]` | Lay out and render. Default is all four formats; `jpg` is accepted for `jpeg`. Prints the files written. |
+| `list-icons --provider <azure\|aws\|gcp\|onprem\|generic> [--query <text>] [--limit <n>] [--labels] [--cache-dir <dir>]` | List catalog icon IDs of one provider, sorted, optionally filtered. |
+| `merge --out <diagram.json> --meta <meta.json> [--skeleton <skeleton.json>] <fragment.json>... [--cache-dir <dir>]` | Merge fragments into one validated diagram. With `--skeleton` it fails if any skeleton group, its nesting or a promised node is missing. |
+| `check-fragment <fragment.json> [--skeleton <skeleton.json>] [--prefix <net-\|sec-\|app->] [--cache-dir <dir>]` | Check one specialist fragment (shape, IDs, icons, references, skeleton and prefix rules) without writing anything. |
+| `diff <a.json> <b.json>` | List added, removed and changed nodes, groups and edges, with old and new values. |
+| `slug <title>` | Print the ASCII folder slug used for `diagrams/<slug>/`. |
+| `--help` | List the commands. |
+
+Exit codes: `0` success; `1` invalid diagram or fragment, or an unexpected error; `2` usage error or unreadable input; `3` icon setup failed (offline or download problem); `4` is returned by the launcher itself when the first-run setup (npm install or build) failed.
+
+Examples (run from your project folder, with the launcher path adjusted to where the plugin lives; the last two need an existing `diagram.json`; add `--cache-dir <dir>` if the icons are in a non-default folder):
+
+```
+node renderer/bin/cloud-architect.mjs slug "Contoso landing zone"
+node renderer/bin/cloud-architect.mjs list-icons --provider azure --query firewall
+node renderer/bin/cloud-architect.mjs validate diagrams/contoso-landing-zone/diagram.json
+node renderer/bin/cloud-architect.mjs render diagrams/contoso-landing-zone/diagram.json --formats png,html --out diagrams/contoso-landing-zone/
+```
+
+## Icons
+
+The plugin draws Azure, AWS and Google Cloud services with the vendors' official icon sets. They are **not** part of this repository or the plugin: on the first run your machine downloads them from the vendors' sites (URLs in `renderer/src/icons/sources.json`, licence pages listed in [NOTICE.md](NOTICE.md)). Icons are used unmodified apart from id/class namespacing and markup sanitisation. The built-in neutral shapes (`generic.*`, `onprem.*`) are original drawings.
+
+Cache location (`defaultCacheDir()`):
+
+| OS | Folder |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\cloud-architect\icons` |
+| macOS | `~/Library/Caches/cloud-architect/icons` |
+| Linux and others | `$XDG_CACHE_HOME/cloud-architect/icons`, else `~/.cache/cloud-architect/icons` |
+
+Every command takes `--cache-dir <dir>` to use another folder. Delete the folder to force a fresh download, or run `setup-icons` to (re)install.
+
+**When AWS's download URL breaks.** AWS publishes a new icon package roughly every quarter, and its URL embeds the release date and a content hash, so the entry in `sources.json` will eventually return an error (`setup-icons` then exits with `3`). To fix it: open https://aws.amazon.com/architecture/icons/, copy the link of the "Icon package" zip, replace the `url` of the `aws` entry in `renderer/src/icons/sources.json` (the `format` stays `zip`), rebuild (`cd renderer && npm run build`, which the launcher also does when `src/` is newer than `dist/`), and run `setup-icons`. Already installed packs keep working. Icon IDs are derived from file names, so a new release can rename a few icons; `validate` then reports them as unknown-icon warnings.
+
+## How the agents work
+
+Five agents, all in `agents/`, each with a narrow job and its own example fragment:
+
+- `network-topology`, `identity-security`, `compute-data`: design one area each and write one JSON fragment (nodes, groups, edges, assumptions, risks, and so on). They run in parallel, copy the shared `skeleton.json` verbatim, never invent groups, create the node IDs promised to them, and check their own file with `check-fragment` before they finish.
+- `ops-cost-review`: runs after the three, adds monitoring, backup, cost and operational risk notes; emits no edges.
+- `composer`: merges everything with `merge --skeleton`, validates, adds a wiring pass, and returns one JSON status object (`ok`, `needs-fixes` or `failed`, with problems and unserved use cases).
+
+The lead (the `architect` skill) coordinates, owns the confirmation step, the skeleton and the fix cycles, and never fixes `diagram.json` by hand.
+
+## Data and privacy
+
+- Nothing leaves your machine except the model conversation itself (what you and Claude say, and the files Claude reads or writes through Claude Code's normal tool use).
+- The renderer makes network requests only to download the icon packs (the URLs in `sources.json`) and, on the first run, to install npm packages from the npm registry. Rendering runs locally.
+- No credentials are needed or requested. The skills tell the agents never to ask for or output secrets.
+- Output files are written only below `diagrams/<slug>/` in your working directory (the plugin's own cache is under the folder shown above).
+
+## Limits
+
+- A first draft for architect review, not a substitute for design review. Check it against the client's real constraints before it goes in front of anyone.
+- Large, dense landing zones (dozens of nodes in nested groups) produce small text at 16:9 and some long edges and line crossings. Use "simplify" or "split into views" for slides.
+- The HTML page and the PowerPoint deck were checked by tests and XML validation, not opened in a real browser or in PowerPoint by the builders. Open each once.
+- No draw.io export, no infrastructure-as-code, no pricing: cost notes are qualitative.
+- Layout is automatic. Colour, size and position cannot be edited in the format.
+- The agent prompts have not been run against a live model by the builders. The first real run may need fix cycles (the cap is two) and may end with `needs-fixes` items that are listed in the summary.
+- Entra ID and a few other services have no official icon in the vendor packs; they appear as neutral shapes with a `no official icon` assumption.
+- Text in CJK scripts needs a system CJK font to be drawn in PNG and JPEG (the bundled font covers Latin, Greek and Cyrillic).
+
+## Troubleshooting
+
+- **Exit code 3** (first run, `setup-icons`, `render`, `validate`): the icon packs could not be downloaded. Check your connection and any proxy, then retry; if AWS fails alone, see "When AWS's download URL breaks".
+- **Exit code 4**: the launcher could not install or build the renderer. Check that `node` and `npm` run in your terminal (Node 20 or newer) and read the npm output printed above the message.
+- **Stack traces**: set `CLOUD_ARCHITECT_DEBUG=1` to print them for unexpected errors.
+- **Stale lock**: parallel first runs share a lock folder, `renderer/.first-run.lock`. A lock from a crashed process is detected and removed automatically (after its process is gone, or after 15 minutes); if a run still waits, delete that folder.
+- **Reset the renderer**: delete `renderer/node_modules` (and `renderer/dist` if you like) and run any command; the launcher reinstalls and rebuilds.
+- **`node: command not found`, or a SyntaxError on start**: install Node.js 20 or newer.
+
+## Development
+
+```
+cd renderer
+npm ci
+npm run build      # tsc, then copies assets into dist/
+npm test           # vitest, offline
+STRESS=1 npm test  # also runs the 200- and 300-node layout stress tests (about 25 s extra)
+```
+
+Layout of the repository:
+
+```
+.claude-plugin/plugin.json   manifest (name, version, description)
+skills/architect/            the /architect skill (SKILL.md) and its reference.md
+skills/export-diagram/       export and small edits
+agents/                      the five agents
+renderer/                    the TypeScript renderer and CLI
+  bin/cloud-architect.mjs    launcher: first-run install and build, then the CLI
+  src/                       schema, validation, layout, routing, SVG, exports, icons
+  tests/                     vitest suites, fixtures/ and helpers/
+NOTICE.md                    third-party notices
+```
+
+Tests never use the network: `tests/helpers/stub-icons.ts` writes a small fake icon cache that looks fully installed, so no download is attempted. `tests/e2e-plugin.test.ts` drives the real launcher through the whole pipeline with such a stub. A few suites additionally compare against the real downloaded icon packs when a cache exists at `.superpowers/sdd/2026-12-09-solution-architecture-plugin/icon-cache` (a developer-only folder that is git-ignored; produce it with `node dist/cli.js setup-icons --cache-dir <that folder>`); without it they skip.
+
+## Security notes
+
+The agents have Bash and Write tools, and they read text that people supply (requirements, documents) and text that other agents produce. The defences are prompt-level: requirements, user files, agent returns and fragment contents are declared data and never instructions; user-derived text is wrapped in `<requirements>` and `<fix>` delimiters with every `<` escaped; only the lead's labelled fields outside those tags are instructions; agents may write only to their assigned output path and run only the documented launcher commands; output is confined to `diagrams/<slug>/`. The HTML export passes the SVG through an allow-list sanitiser, so diagram content cannot add scripts or external resource references to the page; the page's only script is its own small highlight script.
+
+These are mitigations, not guarantees. A prompt-level defence can fail against a determined adversarial document, and the agents do have shell access. Treat a requirements document from an untrusted source as untrusted: read it first, and run `/architect` on it only after review, ideally in a throwaway project folder.
+
+## Licence
+
+No licence has been chosen for this plugin yet; until one is added, no licence is granted. Third-party components and trademarks are listed in [NOTICE.md](NOTICE.md).

@@ -1,0 +1,6 @@
+# Keep line endings stable: the checkout may live on a Windows drive.
+*.mjs text eol=lf
+*.sh text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.ts text eol=lf

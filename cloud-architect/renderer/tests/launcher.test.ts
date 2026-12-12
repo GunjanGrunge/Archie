@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+/** The flags of the first-run install: production dependencies only, no lifecycle scripts, quiet. */
+const FLAGS = "--omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error";
 const here = dirname(fileURLToPath(import.meta.url));
 const rendererRoot = join(here, "..");
 const LAUNCHER = join(rendererRoot, "bin", "cloud-architect.mjs");
@@ -108,7 +110,7 @@ describe("launcher first-run setup", () => {
     expect(r.status).toBe(4);
     expect(r.stdout).toBe("");
     expect(r.stderr).toContain("first run setup");
-    expect(r.stderr).toMatch(/cannot run `npm (ci|install)`/);
+    expect(r.stderr).toMatch(/cannot run `npm (ci|install) --omit=dev/);
     expect(existsSync(join(root, "dist"))).toBe(false);
     expect(existsSync(join(root, ".first-run.lock"))).toBe(false);
   });
@@ -150,7 +152,7 @@ describe("launcher first-run setup", () => {
     expect(r.status).toBe(0);
     expect(r.stderr).toBe("cloud-architect: first run setup (installing and building the renderer)...\n");
     expect(r.stdout).toBe("built list-icons,--provider,azure\n");
-    expect(calls(log)).toEqual(["install", "run build"]);
+    expect(calls(log)).toEqual([`install ${FLAGS}`, "run build"]);
     expect(existsSync(join(root, "node_modules", ".install-ok"))).toBe(true);
     expect(existsSync(join(root, ".first-run.lock"))).toBe(false);
   });
@@ -160,7 +162,7 @@ describe("launcher first-run setup", () => {
     writeFileSync(join(root, "package-lock.json"), "{}");
     const { env, log } = fakeNpm();
     expect(run(root, ["x"], env).status).toBe(0);
-    expect(calls(log)).toEqual(["ci", "run build"]);
+    expect(calls(log)).toEqual([`ci ${FLAGS}`, "run build"]);
   });
 
   it.runIf(posix)("builds only when the install is marked complete but dist is missing", () => {
@@ -177,7 +179,7 @@ describe("launcher first-run setup", () => {
     writeFileSync(join(root, "node_modules", "working-dep.txt"), "x");
     const { env, log } = fakeNpm();
     expect(run(root, ["x"], env).status).toBe(0);
-    expect(calls(log)).toEqual(["install", "run build"]);
+    expect(calls(log)).toEqual([`install ${FLAGS}`, "run build"]);
     expect(existsSync(join(root, "node_modules", "working-dep.txt"))).toBe(true); // the fake npm does not wipe; the launcher did not either
     expect(existsSync(join(root, "node_modules", ".install-ok"))).toBe(true);
   });
@@ -193,7 +195,7 @@ describe("launcher first-run setup", () => {
     expect(existsSync(join(root, "node_modules"))).toBe(false);
     const ok = fakeNpm();
     expect(run(root, ["x"], ok.env).status).toBe(0);
-    expect(calls(ok.log)).toEqual(["install", "run build"]);
+    expect(calls(ok.log)).toEqual([`install ${FLAGS}`, "run build"]);
   });
 
   it.runIf(posix)("exits 4 with one failure line naming the command when the build fails, keeping the install", () => {
@@ -227,7 +229,7 @@ describe("launcher first-run setup", () => {
     writeFileSync(join(root, ".first-run.lock", "owner.json"), JSON.stringify({ pid: 2 ** 22 - 3, time: Date.now() }));
     const { env, log } = fakeNpm();
     expect(run(root, ["x"], env).status).toBe(0);
-    expect(calls(log)).toEqual(["install", "run build"]);
+    expect(calls(log)).toEqual([`install ${FLAGS}`, "run build"]);
   });
 
   it.runIf(posix)("two waiters finding the same stale lock take over safely and npm still runs once", async () => {
@@ -237,7 +239,7 @@ describe("launcher first-run setup", () => {
     const { env, log } = fakeNpm({ slow: true });
     const [a, b] = await Promise.all([runAsync(root, ["one"], env), runAsync(root, ["two"], env)]);
     expect([a.status, b.status]).toEqual([0, 0]);
-    expect(calls(log)).toEqual(["install", "run build"]);
+    expect(calls(log)).toEqual([`install ${FLAGS}`, "run build"]);
     expect(readdirSync(root).filter((f) => f.startsWith(".first-run.lock"))).toEqual([]);
   }, 30_000);
 
@@ -246,7 +248,7 @@ describe("launcher first-run setup", () => {
     const { env, log } = fakeNpm({ slow: true });
     const [a, b] = await Promise.all([runAsync(root, ["one"], env), runAsync(root, ["two"], env)]);
     expect([a.status, b.status]).toEqual([0, 0]);
-    expect(calls(log)).toEqual(["install", "run build"]); // npm ran once, not twice
+    expect(calls(log)).toEqual([`install ${FLAGS}`, "run build"]); // npm ran once, not twice
     expect(a.stdout + b.stdout).toContain("built one");
     expect(a.stdout + b.stdout).toContain("built two");
     expect(existsSync(join(root, ".first-run.lock"))).toBe(false);

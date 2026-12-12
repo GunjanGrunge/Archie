@@ -18,8 +18,14 @@ const rendererRoot = join(here, "..");
 const pluginRoot = join(rendererRoot, "..");
 const LAUNCHER = join(rendererRoot, "bin", "cloud-architect.mjs");
 const ready = () => existsSync(join(rendererRoot, "dist", "cli.js")) && existsSync(join(rendererRoot, "node_modules", ".install-ok"));
-// When the renderer is not installed or built, let the launcher try its first-run setup once (npm ci + build).
-// Without network that fails, and the test is skipped with a message instead of failing.
+// A development checkout (full `npm ci`, built) has no launcher marker. The launcher's first-run install omits
+// dev dependencies, so it must not run over such a checkout and strip vitest: mark the dev install as complete.
+if (!ready() && existsSync(join(rendererRoot, "dist", "cli.js")) && existsSync(join(rendererRoot, "node_modules", "vitest"))) {
+  writeFileSync(join(rendererRoot, "node_modules", ".install-ok"), "marked by tests/e2e-plugin.test.ts: development install\n");
+}
+// When the renderer is not installed or built, let the launcher try its first-run setup once (npm ci --omit=dev + build).
+// That is the one place where the test suite may touch the network (the npm registry); without network it fails,
+// and the test is skipped with a message instead of failing.
 if (!ready()) {
   spawnSync(process.execPath, [LAUNCHER, "--help"], { cwd: rendererRoot, encoding: "utf8", timeout: 50_000 });
 }

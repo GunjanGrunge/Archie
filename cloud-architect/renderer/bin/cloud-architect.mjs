@@ -58,7 +58,8 @@ function setup() {
   if (needsInstall()) {
     // A node_modules without the marker may be a working install from before the marker existed, or the
     // leftover of an interrupted one: install over it, and remove it only if the install fails.
-    const failure = npm(existsSync(join(root, "package-lock.json")) ? ["ci"] : ["install"]);
+    const flags = ["--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund", "--loglevel=error"];
+    const failure = npm([existsSync(join(root, "package-lock.json")) ? "ci" : "install", ...flags]);
     if (failure) {
       rmSync(modulesPath, { recursive: true, force: true }); // so the next run installs again
       return failure;

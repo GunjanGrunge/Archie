@@ -8,7 +8,7 @@ The result is a first draft for architect review. It is not a substitute for des
 
 - Claude Code.
 - Node.js 20 or newer (with npm) on the PATH.
-- Internet access once, on the first run: the plugin installs and builds its renderer (`npm ci` and `tsc`), and downloads the official icon packs from the vendors' sites. Afterwards it works offline, except for the model conversation itself.
+- Internet access once, on the first run: the plugin installs and builds its renderer (`npm ci --omit=dev`, about 60 MB, and `tsc`), and downloads the official icon packs from the vendors' sites. Afterwards it works offline, except for the model conversation itself.
 
 ## Install and try it locally
 
@@ -181,11 +181,13 @@ The lead (the `architect` skill) coordinates, owns the confirmation step, the sk
 
 ```
 cd renderer
-npm ci
+npm ci             # the full install, including the test tooling (vitest and friends)
 npm run build      # tsc, then copies assets into dist/
-npm test           # vitest, offline
+npm test           # vitest
 STRESS=1 npm test  # also runs the 200- and 300-node layout stress tests (about 25 s extra)
 ```
+
+The launcher's first-run install is lighter than this: `npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error`. It installs only what rendering needs (the runtime packages plus `typescript` and `@types/node`, which `npm run build` needs, so they are listed under `dependencies`), skips install scripts, and prints no audit summary. In a development checkout use the full `npm ci` above; the end-to-end test marks such an install as complete (`node_modules/.install-ok`) so the launcher does not run over it and strip the test tooling.
 
 Layout of the repository:
 
@@ -201,7 +203,7 @@ renderer/                    the TypeScript renderer and CLI
 NOTICE.md                    third-party notices
 ```
 
-Tests never use the network: `tests/helpers/stub-icons.ts` writes a small fake icon cache that looks fully installed, so no download is attempted. `tests/e2e-plugin.test.ts` drives the real launcher through the whole pipeline with such a stub. A few suites additionally compare against the real downloaded icon packs when a cache exists at `.superpowers/sdd/2026-12-09-solution-architecture-plugin/icon-cache` (a developer-only folder that is git-ignored; produce it with `node dist/cli.js setup-icons --cache-dir <that folder>`); without it they skip.
+The tests do not download icon packs or call the network for rendering: `tests/helpers/stub-icons.ts` writes a small fake icon cache that looks fully installed, so no download is attempted, and downloads are tested with an injected `fetch`. One exception: `tests/e2e-plugin.test.ts` drives the real launcher through the whole pipeline (with such a stub cache), and when `renderer/dist` or the install marker is missing it first lets the launcher run its first-run setup (`npm ci --omit=dev` and the build), which needs the npm registry; if that fails (offline) the test is skipped with a message. A few suites additionally compare against the real downloaded icon packs when a cache exists at `.superpowers/sdd/2026-12-09-solution-architecture-plugin/icon-cache` (a developer-only folder that is git-ignored; produce it with `node dist/cli.js setup-icons --cache-dir <that folder>`); without it they skip.
 
 ## Security notes
 
@@ -210,6 +212,10 @@ The agents have Bash and Write tools, and they read text that people supply (req
 These are mitigations, not guarantees. A prompt-level defence can fail against a determined adversarial document, and the agents do have shell access. Treat a requirements document from an untrusted source as untrusted: read it first, and run `/architect` on it only after review, ideally in a throwaway project folder.
 
 The renderer's dependencies are pinned by `renderer/package-lock.json`. `npm audit --omit=dev` reports two production findings, in `image-size` (pulled in by pptxgenjs) and in `zod` (older than 4.6.6, memory use on oversized collections). Neither is an exposure in normal use: the tool does not parse untrusted images or network input, only diagram JSON from your own project folder. They are left unfixed here (the zod fix is a major upgrade).
+
+## Your diagrams and git
+
+The `diagrams/` folder (diagrams, fragments, rendered files) is deliberately not git-ignored by this plugin: whether to commit it or add it to your own `.gitignore` is your decision.
 
 ## Licence
 

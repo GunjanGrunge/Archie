@@ -3,12 +3,12 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, 
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildCatalog, defaultAliasesPath, type IconCatalog } from "./icons/catalog.js";
-import { defaultCacheDir, ensureIconPacks, IconSetupError, loadSources } from "./icons/fetch.js";
+import { defaultCacheDir, ensureIconPacks, IconSetupError, IconSourcesError, installedProviders, installPackFromZip, loadSources, type CloudName } from "./icons/fetch.js";
 import { diffDiagrams } from "./diff.js";
 import { folderSlug } from "./slug.js";
 import { layoutDiagram } from "./layout.js";
 import { renderSvg } from "./svg.js";
-import { validateDiagram, type Issue } from "./validate.js";
+import { missingPackHint, validateDiagram, type Issue } from "./validate.js";
 import { toPng } from "./export/png.js";
 import { toJpeg } from "./export/jpeg.js";
 import { toHtml } from "./export/html.js";
@@ -106,6 +106,11 @@ function hasInstalledPacks(catalog: IconCatalog): boolean {
   return (["azure", "aws", "gcp"] as const).some((p) => catalog.list(p).length > 0);
 }
 
+/** Cloud providers without any installed icon: their unknown icons get the "pack is not installed" hint. */
+function missingPacks(catalog: IconCatalog): Set<string> {
+  return new Set((["azure", "aws", "gcp"] as const).filter((p) => catalog.list(p).length === 0));
+}
+
 function parseFormats(raw: string | undefined): Format[] {
   if (raw === undefined) return [...FORMATS];
   const asked = raw
@@ -125,14 +130,64 @@ function parseFormats(raw: string | undefined): Format[] {
 
 // ---------------------------------------------------------------------------
 
+/** The download sources for a cache folder; a bad override file is a usage problem (exit 2). */
+function sourcesFor(cacheDir: string) {
+  try {
+    return loadSources(cacheDir);
+  } catch (err) {
+    if (err instanceof IconSourcesError) throw new UsageError(err.message, true);
+    throw err;
+  }
+}
+
+const CLOUDS: readonly CloudName[] = ["azure", "aws", "gcp"];
+
 async function setupIcons(args: string[]): Promise<number> {
-  const { positional, options } = parseArgs(args, ["cache-dir"]);
-  if (positional.length) throw new UsageError(`unexpected argument ${positional[0]}`);
+  const { positional, options } = parseArgs(args, ["cache-dir", "from-zip"]);
   const cacheDir = resolve(options.get("cache-dir") ?? defaultCacheDir());
-  const sources = loadSources();
+  const sources = sourcesFor(cacheDir);
+
+  const fromZip = options.get("from-zip");
+  if (fromZip !== undefined) {
+    if (!(CLOUDS as readonly string[]).includes(fromZip)) {
+      throw new UsageError(`--from-zip needs a provider (${CLOUDS.join(", ")}) followed by the zip file, e.g. setup-icons --from-zip aws icons.zip`, true);
+    }
+    if (positional.length !== 1) throw new UsageError(`--from-zip ${fromZip} needs exactly one zip file`, true);
+    const provider = fromZip as CloudName;
+    let zip: Uint8Array;
+    try {
+      zip = new Uint8Array(readFileSync(positional[0]));
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      console.error(`Cannot read the zip file "${positional[0]}": ${code === "ENOENT" ? "file not found" : code === "EISDIR" ? "it is a folder" : (err as Error).message}`);
+      return EXIT_USAGE;
+    }
+    try {
+      const licenceUrl = sources.find((s) => s.provider === provider)?.licenceUrl ?? "";
+      const installed = installPackFromZip({
+        cacheDir,
+        provider,
+        zip,
+        fileName: positional[0],
+        licenceUrl,
+        replaceOthers: sources.filter((s) => s.provider === provider).length === 1,
+      });
+      console.log(`Installed ${installed.icons} ${provider} SVG files from ${positional[0]} into ${cacheDir}`);
+      console.log(`The ${provider} icons are now used as they are; the tool no longer downloads ${provider} packs (run setup-icons without --from-zip to download again).`);
+    } catch (err) {
+      console.error(`Cannot install "${positional[0]}" as the ${provider} icon pack: ${(err as Error).message}`);
+      return EXIT_USAGE;
+    }
+    const catalog = buildCatalog(cacheDir, defaultAliasesPath());
+    console.log(`  ${provider}: ${catalog.list(provider).length} icons`);
+    if (licenceNotice(sources)) console.log(licenceNotice(sources));
+    return 0;
+  }
+
+  if (positional.length) throw new UsageError(`unexpected argument ${positional[0]}`);
   console.log(`Installing official icon packs into ${cacheDir}`);
   try {
-    await ensureIconPacks({ cacheDir, sources, onWarning: (message) => console.warn(message) });
+    await ensureIconPacks({ cacheDir, sources, replaceManual: true, onWarning: (message) => console.warn(message) });
   } catch (err) {
     if (err instanceof IconSetupError) {
       console.error(err.message);
@@ -141,12 +196,15 @@ async function setupIcons(args: string[]): Promise<number> {
     throw err;
   }
   const catalog = buildCatalog(cacheDir, defaultAliasesPath());
-  for (const provider of ["azure", "aws", "gcp"] as const) {
+  for (const provider of CLOUDS) {
     console.log(`  ${provider}: ${catalog.list(provider).length} icons`);
   }
-  console.log("Icons are used unmodified under each vendor's terms:");
-  for (const url of [...new Set(sources.map((s) => s.licenceUrl))]) console.log(`  ${url}`);
+  console.log(licenceNotice(sources));
   return 0;
+}
+
+function licenceNotice(sources: { licenceUrl: string }[]): string {
+  return ["Icons are used unmodified under each vendor's terms:", ...[...new Set(sources.map((s) => s.licenceUrl))].map((u) => `  ${u}`)].join("\n");
 }
 
 async function validate(args: string[]): Promise<number> {
@@ -161,7 +219,7 @@ async function validate(args: string[]): Promise<number> {
   const cacheDir = resolve(options.get("cache-dir") ?? defaultCacheDir());
   const catalog = buildCatalog(cacheDir, defaultAliasesPath());
   const checkIcons = hasInstalledPacks(catalog);
-  const result = validateDiagram(input.value, checkIcons ? strictIcons(catalog)[0] : () => true, strictIcons(catalog)[1]);
+  const result = validateDiagram(input.value, checkIcons ? strictIcons(catalog)[0] : () => true, strictIcons(catalog)[1], missingPacks(catalog));
   for (const issue of result.issues) console.log(issueLine(issue));
   if (!checkIcons) {
     console.warn(`Note: no icon packs are installed in "${cacheDir}", so icon IDs were not checked. Run \`cloud-architect setup-icons\` once.`);
@@ -203,7 +261,7 @@ async function render(args: string[]): Promise<number> {
 
   const cacheDir = resolve(options.get("cache-dir") ?? defaultCacheDir());
   try {
-    await ensureIconPacks({ cacheDir, sources: loadSources(), onWarning: (message) => console.warn(message) });
+    await ensureIconPacks({ cacheDir, sources: sourcesFor(cacheDir), skipRecentFailures: true, onWarning: (message) => console.warn(message) });
   } catch (err) {
     if (err instanceof IconSetupError) {
       console.error(err.message);
@@ -213,7 +271,7 @@ async function render(args: string[]): Promise<number> {
   }
   const catalog = buildCatalog(cacheDir, defaultAliasesPath());
 
-  const result = validateDiagram(input.value, ...strictIcons(catalog));
+  const result = validateDiagram(input.value, ...strictIcons(catalog), missingPacks(catalog));
   if (!result.ok || !result.diagram) {
     for (const issue of result.issues.filter((i) => severity(i) === "error")) console.error(issueLine(issue));
     console.error("Nothing was rendered: fix the errors above and run render again.");
@@ -260,7 +318,7 @@ type ProviderName = (typeof PROVIDERS)[number];
 /** Makes sure the icon packs are installed (first run downloads them) and loads the catalog. */
 async function prepareCatalog(cacheDir: string): Promise<IconCatalog | number> {
   try {
-    await ensureIconPacks({ cacheDir, sources: loadSources(), onWarning: (message) => console.warn(message) });
+    await ensureIconPacks({ cacheDir, sources: sourcesFor(cacheDir), skipRecentFailures: true, onWarning: (message) => console.warn(message) });
   } catch (err) {
     if (err instanceof IconSetupError) {
       console.error(err.message);
@@ -299,6 +357,10 @@ async function listIcons(args: string[]): Promise<number> {
   const prepared = await prepareCatalog(resolve(options.get("cache-dir") ?? defaultCacheDir()));
   if (typeof prepared === "number") return prepared;
   const catalog = prepared;
+  if ((CLOUDS as readonly string[]).includes(provider) && catalog.list(provider as ProviderName).length === 0) {
+    console.error(`No ${provider} icons are available: the ${provider} icon pack is not installed. Run \`cloud-architect setup-icons\` (needs the internet), or install a downloaded zip with \`cloud-architect setup-icons --from-zip ${provider} <file.zip>\`; see the README, section "Icon packs".`);
+    return EXIT_ICONS;
+  }
 
   const tokens = [options.get("query") ?? "", ...positional].join(" ").toLowerCase().split(/\s+/).filter(Boolean);
   const aliases = tokens.length ? aliasesById(catalog) : new Map<string, string[]>();
@@ -509,7 +571,7 @@ async function merge(args: string[]): Promise<number> {
   const prepared = await prepareCatalog(resolve(options.get("cache-dir") ?? defaultCacheDir()));
   if (typeof prepared === "number") return prepared;
   const catalog = prepared;
-  const result = validateDiagram(diagram, ...strictIcons(catalog));
+  const result = validateDiagram(diagram, ...strictIcons(catalog), missingPacks(catalog));
   for (const issue of result.issues) console.log(issueLine(issue));
   const errors = result.issues.filter((i) => severity(i) === "error").length;
   const warnings = result.issues.length - errors;
@@ -683,7 +745,7 @@ async function checkFragment(args: string[]): Promise<number> {
   // nodes: catalog icon (an error here, unlike merge) and a note
   for (const n of nodes) {
     if (str(n.icon) && n.icon !== "" && !catalog.has(n.icon)) {
-      add("error", "unknown-icon", String(n.id), `Node "${String(n.id)}" uses icon "${n.icon}", which is not in the catalog; find a real ID with list-icons or use a neutral generic/onprem shape and add a "no official icon: ..." assumption`);
+      add("error", "unknown-icon", String(n.id), `Node "${String(n.id)}" uses icon "${n.icon}", which is not in the catalog; find a real ID with list-icons or use a neutral generic/onprem shape and add a "no official icon: ..." assumption` + (missingPacks(catalog).has(n.icon.split(".")[0]) ? ` (${missingPackHint(n.icon.split(".")[0])})` : ""));
     }
     if (!str(n.note) || n.note.trim() === "") add("error", "missing-note", String(n.id), `Node "${String(n.id)}" needs a one-sentence note`);
   }
@@ -811,16 +873,17 @@ const commands: Record<string, Command> = {
     run: checkFragment,
   },
   "setup-icons": {
-    summary: "Download and prepare cloud provider icon packs",
-    usage: "setup-icons [--cache-dir <dir>]",
+    summary: "Download and prepare cloud provider icon packs (or install a downloaded zip)",
+    usage: "setup-icons [--cache-dir <dir>] | setup-icons --from-zip <azure|aws|gcp> <file.zip> [--cache-dir <dir>]",
     run: setupIcons,
   },
 };
 
 function helpText(): string {
   const lines = ["Usage: cloud-architect <command> [options]", "", "Commands:"];
+  const width = Math.max(...Object.keys(commands).map((n) => n.length)) + 2;
   for (const [name, c] of Object.entries(commands)) {
-    lines.push(`  ${name.padEnd(12)}${c.summary}`, `  ${"".padEnd(12)}  ${c.usage}`);
+    lines.push(`  ${name.padEnd(width)}${c.summary}`, `  ${"".padEnd(width)}  ${c.usage}`);
   }
   lines.push("", "Options:", "  --help      Show this help");
   return lines.join("\n");

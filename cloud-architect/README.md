@@ -66,7 +66,7 @@ The diagram format has no size, colour or emphasis fields; layout is automatic a
 
 ### Updating and installed copies
 
-When the plugin is installed from a marketplace, Claude Code keeps a copy in its plugin cache, and an update replaces that copy. The renderer's `node_modules` and `dist` live inside the copy, so after an update the first-run setup (`npm ci` and build, needs the internet) runs again. The plugin folder must therefore be writable. The downloaded icon packs are not affected: the cache folder shown under "Icons" is per user and outside the plugin folder, so they survive updates (unless you pass a `--cache-dir` inside the plugin folder).
+When the plugin is installed from a marketplace, Claude Code keeps a copy in its plugin cache, and an update replaces that copy. The renderer's `node_modules` and `dist` live inside the copy, so after an update the first-run setup (`npm ci` and build, needs the internet) runs again. The plugin folder must therefore be writable. The downloaded icon packs are not affected: the cache folder shown under "Icon packs" is per user and outside the plugin folder, so they survive updates (unless you pass a `--cache-dir` inside the plugin folder).
 
 ## Supported clouds
 
@@ -82,7 +82,8 @@ node renderer/bin/cloud-architect.mjs <command> [options]
 
 | Command | What it does |
 | --- | --- |
-| `setup-icons [--cache-dir <dir>]` | Download and prepare the official icon packs into the cache (no-op for packs already installed). |
+| `setup-icons [--cache-dir <dir>]` | Download and prepare the official icon packs into the cache (no-op for packs already installed). A failed provider does not stop the others. |
+| `setup-icons --from-zip <azure\|aws\|gcp> <file.zip> [--cache-dir <dir>]` | Install a manually downloaded vendor zip (behind a proxy, or when a URL has changed). See [Icon packs](#icon-packs). |
 | `validate <diagram.json> [--cache-dir <dir>]` | Check a diagram against the schema, references and icon catalog. Unknown icon IDs are warnings; everything else is an error. |
 | `render <diagram.json> --out <dir> [--formats png,jpeg,html,pptx] [--cache-dir <dir>]` | Lay out and render. Default is all four formats; `jpg` is accepted for `jpeg`. Prints the files written. |
 | `list-icons --provider <azure\|aws\|gcp\|onprem\|generic> [--query <text>] [--limit <n>] [--labels] [--cache-dir <dir>]` | List catalog icon IDs of one provider, sorted, optionally filtered. |
@@ -92,7 +93,7 @@ node renderer/bin/cloud-architect.mjs <command> [options]
 | `slug <title>` | Print the ASCII folder slug used for `diagrams/<slug>/`. |
 | `--help` | List the commands. |
 
-Exit codes: `0` success; `1` invalid diagram or fragment, or an unexpected error; `2` usage error or unreadable input; `3` icon setup failed (offline or download problem); `4` is returned by the launcher itself when the first-run setup (npm install or build) failed.
+Exit codes: `0` success; `1` invalid diagram or fragment, or an unexpected error; `2` usage error or unreadable input; `3` icon setup failed (no icon pack at all could be installed, or a provider you asked for has none); `4` is returned by the launcher itself when the first-run setup (npm install or build) failed.
 
 Examples (run from your project folder, with the launcher path adjusted to where the plugin lives; the last two need an existing `diagram.json`; add `--cache-dir <dir>` if the icons are in a non-default folder):
 
@@ -103,7 +104,7 @@ node renderer/bin/cloud-architect.mjs validate diagrams/contoso-landing-zone/dia
 node renderer/bin/cloud-architect.mjs render diagrams/contoso-landing-zone/diagram.json --formats png,html --out diagrams/contoso-landing-zone/
 ```
 
-## Icons
+## Icon packs
 
 The plugin draws Azure, AWS and Google Cloud services with the vendors' official icon sets. They are **not** part of this repository or the plugin: on the first run your machine downloads them from the vendors' sites (URLs in `renderer/src/icons/sources.json`, licence pages listed in [NOTICE.md](NOTICE.md)). Icons are used unmodified apart from id/class namespacing and markup sanitisation. The built-in neutral shapes (`generic.*`, `onprem.*`) are original drawings.
 
@@ -117,7 +118,22 @@ Cache location (`defaultCacheDir()`):
 
 Every command takes `--cache-dir <dir>` to use another folder. Delete the folder to force a fresh download, or run `setup-icons` to (re)install.
 
-**When AWS's download URL breaks.** AWS publishes a new icon package roughly every quarter, and its URL embeds the release date and a content hash, so the entry in `sources.json` will eventually return an error (`setup-icons` then exits with `3`). To fix it: open https://aws.amazon.com/architecture/icons/, copy the link of the "Icon package" zip, replace the `url` of the `aws` entry in `renderer/src/icons/sources.json` (the `format` stays `zip`), rebuild (`cd renderer && npm run build`, which the launcher also does when `src/` is newer than `dist/`), and run `setup-icons`. Already installed packs keep working. Icon IDs are derived from file names, so a new release can rename a few icons; `validate` then reports them as unknown-icon warnings.
+**Per-provider behaviour.** Each provider is downloaded on its own. If one download fails, the others still install, each failed source prints one warning line on stderr, and the commands carry on with the packs that exist: icons of the missing provider are reported as unknown (`aws icon pack is not installed: run setup-icons or see README (Icon packs)`) and drawn as a generic shape. Exit code `3` is returned only when no pack at all is installed, or when you ask for a provider that has none (`list-icons --provider aws`). A source that failed is not retried by other commands for 10 minutes (run `setup-icons` to retry at once). Every download has a timeout of 120 s; set `CLOUD_ARCHITECT_FETCH_TIMEOUT_MS` (milliseconds) to change it.
+
+**Behind a proxy, or when a download URL has changed.** This tool does **not** honour `HTTP_PROXY` or `HTTPS_PROXY` (npm does, so the first-run install can succeed while the icon download fails). Download the vendor's zip with your browser (the links are on the licence pages in NOTICE.md; for AWS open https://aws.amazon.com/architecture/icons/ and take the "Icon package" zip) and install it:
+
+```
+node renderer/bin/cloud-architect.mjs setup-icons --from-zip aws /path/to/Icon-package_xxx.zip
+```
+
+`--from-zip <azure|aws|gcp>` unpacks the file through the same safe path as a download (SVG files only, paths that try to leave the folder are ignored, the old pack is swapped atomically) and records the file name. After that the tool no longer downloads that provider by itself; plain `setup-icons` downloads it again and replaces your pack. Google ships two zips (`core-products-icons.zip` and `google-cloud-legacy-icons.zip`): install both, one call each.
+
+**Where the AWS URL lives.** AWS publishes a new icon package roughly every quarter, and its URL embeds the release date and a content hash, so the shipped entry in `renderer/src/icons/sources.json` will eventually return an error. Instead of editing source (an edit inside the plugin cache is overwritten by plugin updates), override the entry from a file of the same shape as `sources.json`, an array of `{"provider": "aws", "url": "https://...zip"}` objects (an entry replaces the shipped one with the same `provider` and `name`; `name` defaults to the provider, the shipped names are `azure`, `aws`, `gcp-core` and `gcp-legacy`; new names are added):
+
+- `<cache folder>/icon-sources.json`, a per-user file that survives plugin updates, or
+- the file named by the environment variable `CLOUD_ARCHITECT_ICON_SOURCES`, which wins over the first.
+
+Only `https://` URLs are accepted (anything else makes the command exit with `2`). Icon IDs are derived from file names, so a new release can rename a few icons; `validate` then reports them as unknown-icon warnings.
 
 ## How the agents work
 
@@ -150,7 +166,7 @@ The lead (the `architect` skill) coordinates, owns the confirmation step, the sk
 
 ## Troubleshooting
 
-- **Exit code 3** (first run, `setup-icons`, `render`, `validate`): the icon packs could not be downloaded. Check your connection and any proxy, then retry; if AWS fails alone, see "When AWS's download URL breaks".
+- **Exit code 3** (first run, `setup-icons`, `render`, `validate`): the icon packs could not be downloaded. Check your connection, then retry. This tool ignores `HTTPS_PROXY`: behind a proxy, or when one provider's URL has changed (AWS's does about every quarter), install a downloaded zip with `setup-icons --from-zip` or override the URL; see [Icon packs](#icon-packs).
 - **Exit code 4**: the launcher could not install or build the renderer. Check that `node` and `npm` run in your terminal (Node 20 or newer) and read the npm output printed above the message.
 - **Stack traces**: set `CLOUD_ARCHITECT_DEBUG=1` to print them for unexpected errors.
 - **Stale lock**: parallel first runs share a lock folder, `renderer/.first-run.lock`. A lock from a crashed process is detected and removed automatically (after its process is gone, or after 15 minutes); if a run still waits, delete that folder.

@@ -1,24 +1,28 @@
 [
   {
     "provider": "azure",
+    "name": "azure",
     "url": "https://arch-center.azureedge.net/icons/Azure_Public_Service_Icons_V25.zip",
     "format": "zip",
     "licenceUrl": "https://learn.microsoft.com/en-us/azure/architecture/icons/"
   },
   {
     "provider": "aws",
+    "name": "aws",
     "url": "https://d1.awsstatic.com/onedam/marketing-channels/website/public/shared/architecture-icon-release/Icon-package_07312026.5846e92413caa21490223536cc97f1269e44fa92.zip",
     "format": "zip",
     "licenceUrl": "https://aws.amazon.com/architecture/icons/"
   },
   {
     "provider": "gcp",
+    "name": "gcp-core",
     "url": "https://services.google.com/fh/files/misc/core-products-icons.zip",
     "format": "zip",
     "licenceUrl": "https://cloud.google.com/icons"
   },
   {
     "provider": "gcp",
+    "name": "gcp-legacy",
     "url": "https://services.google.com/fh/files/misc/google-cloud-legacy-icons.zip",
     "format": "zip",
     "licenceUrl": "https://cloud.google.com/icons"

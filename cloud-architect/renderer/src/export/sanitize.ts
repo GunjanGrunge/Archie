@@ -44,6 +44,8 @@ const ATTRS = [
 const ATTR_MAP = new Map(ATTRS.map((a) => [a.toLowerCase(), a]));
 const ATTR_PREFIX = /^(?:fill|stroke|marker-|font-|aria-|data-|flood-|lighting-|stop-|color)[a-z0-9_.-]*$/;
 const NO_CSS_CHECK = /^(?:id|class|d|points|role|data-.*|aria-.*)$/;
+/** Attributes that are inert text (never fetched or interpreted as URLs): exempt from the "no URL-ish value" rule. */
+const NO_URL_CHECK = /^(?:id|class|role|data-.*|aria-.*)$/;
 const XMLNS_VALUES: Record<string, string> = {
   xmlns: "http://www.w3.org/2000/svg",
   "xmlns:xlink": "http://www.w3.org/1999/xlink",
@@ -232,8 +234,13 @@ interface Tag {
   attrs: Array<{ name: string; value: string }>;
 }
 
-/** Parse a tag starting at `s[start] === "<"` per the HTML tokeniser rules; null if unterminated. */
-function parseTag(s: string, start: number): Tag | null {
+/**
+ * Parse a tag starting at `s[start] === "<"` per the HTML tokeniser rules; null if unterminated.
+ * `lastGt` is the index of the last ">" in `s` (-1 when there is none): a tag can only end at a ">", so
+ * a start after it is unterminated without scanning (keeps input made of many unterminated tags linear).
+ */
+function parseTag(s: string, start: number, lastGt: number): Tag | null {
+  if (start > lastGt) return null;
   let i = start + 1;
   const isEnd = s[i] === "/";
   if (isEnd) i++;
@@ -348,7 +355,7 @@ function cleanAttrList(attrs: Array<{ name: string; value: string }>, o: Sanitiz
         if (!nsUrlsOk(v, prefix)) continue;
       }
     }
-    if (canon !== "xmlns" && canon !== "xmlns:xlink" && /(?:https?:)?\/\/|data:/i.test(v)) continue; // no URL-ish values anywhere
+    if (canon !== "xmlns" && canon !== "xmlns:xlink" && !NO_URL_CHECK.test(canon) && /(?:https?:)?\/\/|data:/i.test(v)) continue; // no URL-ish values anywhere
     out.push({ name: canon, value: escAttr(v) });
   }
   return out;
@@ -365,6 +372,17 @@ function run(s: string, o: SanitizeOptions): { out: string; rootAttrs: AttrOut[]
   let done = false;
   let rootAttrs: AttrOut[] | null = null;
   const stack: string[] = [];
+  const lastGt = s.lastIndexOf(">");
+  const open = new Map<string, number>(); // how many elements of each name are on the stack
+  const push = (n: string) => {
+    stack.push(n);
+    open.set(n, (open.get(n) ?? 0) + 1);
+  };
+  const pop = (): string => {
+    const n = stack.pop()!;
+    open.set(n, open.get(n)! - 1);
+    return n;
+  };
   const put = (x: string) => {
     if (started) out += x;
   };
@@ -410,7 +428,7 @@ function run(s: string, o: SanitizeOptions): { out: string; rootAttrs: AttrOut[]
       i++;
       continue;
     }
-    const tag = parseTag(s, i);
+    const tag = parseTag(s, i, lastGt);
     if (!tag) {
       put("&lt;");
       i++;
@@ -429,17 +447,18 @@ function run(s: string, o: SanitizeOptions): { out: string; rootAttrs: AttrOut[]
       started = true;
       rootAttrs = cleanAttrList(tag.attrs, o);
       if (tag.selfClosing) done = true;
-      else stack.push("svg");
+      else push("svg");
       continue;
     }
     const top = stack[stack.length - 1];
     const textOnly = top === "title" || top === "desc";
     if (tag.isEnd) {
       // only close elements that are actually open; implicitly close everything opened inside them
+      if (!open.get(canon)) continue; // nothing of that name is open: dropped in O(1)
       const at = textOnly ? (canon === top ? stack.length - 1 : -1) : stack.lastIndexOf(canon);
       if (at < 0) continue;
       while (stack.length > at) {
-        const n = stack.pop()!;
+        const n = pop();
         const isRoot = stack.length === 0 && (icon || n === "svg");
         if (!(icon && isRoot)) out += `</${n}>`;
         if (isRoot) {
@@ -460,18 +479,18 @@ function run(s: string, o: SanitizeOptions): { out: string; rootAttrs: AttrOut[]
       continue;
     }
     if (textOnly) continue; // inside <title>/<desc> the browser parses HTML: emit text only
-    const open = `<${canon}${attrString(cleanAttrList(tag.attrs, o))}`;
+    const openTag = `<${canon}${attrString(cleanAttrList(tag.attrs, o))}`;
     if (tag.selfClosing) {
       // never emit self-closing title/desc: the browser would switch parsing mode for what follows
-      out += canon === "title" || canon === "desc" ? `${open}></${canon}>` : `${open}/>`;
+      out += canon === "title" || canon === "desc" ? `${openTag}></${canon}>` : `${openTag}/>`;
       if (!icon && canon === "svg" && stack.length === 0) done = true;
     } else {
-      out += `${open}>`;
-      stack.push(canon);
+      out += `${openTag}>`;
+      push(canon);
     }
   }
   while (stack.length) {
-    const n = stack.pop()!;
+    const n = pop();
     if (!(icon && stack.length === 0)) out += `</${n}>`;
   }
   return { out, rootAttrs };

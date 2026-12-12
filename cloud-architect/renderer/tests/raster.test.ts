@@ -95,6 +95,24 @@ describe("toPng", () => {
     expect(rasterStats.freed - before.freed).toBe(allocated);
   });
 
+  it("a failing free() never hides the original render error", async () => {
+    const { rasterStats, rasterHooks } = await import("../src/export/raster.js");
+    const realFree = rasterHooks.free;
+    rasterHooks.free = () => {
+      throw new Error("recursive use of an object detected which would lead to unsafe aliasing in rust");
+    };
+    const before = { ...rasterStats };
+    try {
+      const tall = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="100" viewBox="0 0 10 100"/>';
+      await expect(toPng(tall, { width: 16000 })).rejects.toThrow(/megapixel/);
+      // a successful render is not turned into a failure by a failing free either
+      await expect(toPng(SIMPLE, { width: 100 })).resolves.toBeDefined();
+    } finally {
+      rasterHooks.free = realFree;
+    }
+    expect(rasterStats.freed - before.freed).toBe(rasterStats.allocated - before.allocated);
+  });
+
   it("handles concurrent first use (cold module init)", async () => {
     vi.resetModules();
     const p = await import("../src/export/png.js");

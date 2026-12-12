@@ -122,7 +122,8 @@ function assertGeometry(slides: string[]): void {
   });
 }
 
-const norm = (s: string) => s.replace(/\s+/g, "");
+// U+200B (zero-width space) is what hard splits of unbroken tokens insert, so it is not content
+const norm = (s: string) => s.replace(/[\s\u200b]+/g, "");
 const allText = (slides: string[]) => slides.flatMap((x) => textBoxes(x).filter((b) => !b.isNumber).map((b) => b.text)).join("\n");
 const bodyText = (slides: string[]) => slides.flatMap((x) => textBoxes(x).filter((b) => !b.isNumber && b.y >= 1.4).map((b) => b.text)).join("\n");
 const png = makePng();
@@ -143,6 +144,20 @@ describe("toPptx text fit", () => {
     const slides = load(await toPptx(base({ requirements: [long] }), png, { a: 1 }));
     assertGeometry(slides);
     expect(norm(allText(slides)).split("x").length - 1).toBe(3000);
+  });
+
+  it("hard-splitting a long URL inserts zero-width spaces, never spaces", async () => {
+    const url = "https://example.com/" + "segment-0123456789/".repeat(150) + "end";
+    const slides = load(await toPptx(base({ requirements: ["See " + url] }), png, { a: 1 }));
+    assertGeometry(slides);
+    const body = bodyText(slides.filter((x) => /Requirements and use cases/.test(x)))
+      .split("\n")
+      .filter((l) => l !== "Requirements")
+      .join("");
+    expect(body).toContain("\u200b");
+    // removing the zero-width spaces restores the URL exactly: no space was added inside it
+    expect(body.replace(/\u200b/g, "")).toContain(url);
+    expect(body.replace(/\u200b/g, "").replace(/\s+/g, " ")).toContain("See " + url);
   });
 
   it("a single 3000-char walkthrough note is split, fully preserved, and fits", async () => {

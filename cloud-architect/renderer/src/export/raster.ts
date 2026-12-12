@@ -90,6 +90,23 @@ export function checkWidth(width: number): void {
 /** Counters of WASM objects created and freed; equal when nothing is leaked (used by tests). */
 export const rasterStats = { allocated: 0, freed: 0 };
 
+/** Test seam: how WASM objects are freed (replaced in tests to make `free()` throw). */
+export const rasterHooks = { free: (o: { free(): void }): void => o.free() };
+
+/**
+ * Frees a WASM object without ever throwing: a failing free() (resvg-wasm can report "recursive use of an
+ * object detected" after a failed render) must not replace the render error that is already propagating.
+ */
+function safeFree(o: { free(): void }): void {
+  try {
+    rasterHooks.free(o);
+  } catch {
+    /* nothing useful can be done; the original outcome stands */
+  } finally {
+    rasterStats.freed++;
+  }
+}
+
 export interface RasterImage {
   width: number;
   height: number;
@@ -146,11 +163,7 @@ export async function rasterise(svg: string, width: number, background: string |
     if (e instanceof RangeError) throw e;
     throw new Error(`Failed to rasterise SVG: ${e instanceof Error ? e.message : String(e)}`);
   } finally {
-    if (rendered) {
-      rendered.free();
-      rasterStats.freed++;
-    }
-    resvg.free();
-    rasterStats.freed++;
+    if (rendered) safeFree(rendered);
+    safeFree(resvg);
   }
 }

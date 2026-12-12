@@ -32,6 +32,7 @@ const BULLET_INDENT_IN = 0.25;
 /** Weighted width: wide (CJK, Hangul, fullwidth) = 2, combining marks = 0, everything else = 1. */
 function charWeight(cp: number): number {
   if (cp >= 0x2e80) return 2;
+  if (cp === 0x200b) return 0; // zero-width space (inserted at hard-split points)
   if (cp >= 0x0300 && cp <= 0x036f) return 0;
   return 1;
 }
@@ -57,12 +58,29 @@ const capacityPt = (b: Box): number => b.h * 72 * HEIGHT_SAFETY;
 
 /** Greedy word-wrap on weighted width; words wider than a line are hard-split by character. */
 function wrapLines(text: string, units: number): string[] {
+  return wrapLinesEx(text, units).lines;
+}
+
+/** Zero-width space: lets PowerPoint break inside an unbroken token without showing a space. */
+const ZWSP = "\u200b";
+
+/**
+ * Like `wrapLines`; also reports for each line whether it continues an unbroken token that was hard-split
+ * (`cont[i]`), so callers re-joining lines can use a zero-width space there instead of a space.
+ */
+function wrapLinesEx(text: string, units: number): { lines: string[]; cont: boolean[] } {
   const out: string[] = [];
+  const cont: boolean[] = [];
   let line = "";
+  let lineCont = false;
   let lw = 0;
   const push = () => {
-    if (line) out.push(line);
+    if (line) {
+      out.push(line);
+      cont.push(lineCont);
+    }
     line = "";
+    lineCont = false;
     lw = 0;
   };
   for (const word of text.split(/\s+/).filter(Boolean)) {
@@ -71,10 +89,13 @@ function wrapLines(text: string, units: number): string[] {
       push();
       let piece = "";
       let pw = 0;
+      let splits = 0;
       for (const ch of word) {
         const cw = charWeight(ch.codePointAt(0)!);
         if (pw + cw > units && piece) {
           out.push(piece);
+          cont.push(splits > 0);
+          splits++;
           piece = "";
           pw = 0;
         }
@@ -82,6 +103,7 @@ function wrapLines(text: string, units: number): string[] {
         pw += cw;
       }
       line = piece;
+      lineCont = splits > 0;
       lw = pw;
       continue;
     }
@@ -90,7 +112,14 @@ function wrapLines(text: string, units: number): string[] {
     lw = line === word ? ww : lw + 1 + ww;
   }
   push();
-  return out.length ? out : [""];
+  return out.length ? { lines: out, cont } : { lines: [""], cont: [false] };
+}
+
+/** Joins wrapped lines: a space between lines, a zero-width space where an unbroken token was hard-split. */
+function joinLines(lines: string[], cont: boolean[], from = 0, to = lines.length): string {
+  let t = "";
+  for (let i = from; i < to; i++) t += (i > from ? (cont[i] ? ZWSP : " ") : "") + lines[i];
+  return t;
 }
 
 /** Largest font size from `sizes` whose wrapped text fits the box; else the last size, text clamped with an ellipsis. */
@@ -104,11 +133,11 @@ function fitText(text: string, w: number, h: number, sizes: number[], maxLines: 
   const b: Box = { w, h, pt, indent: 0 };
   const max = Math.max(1, Math.min(maxLines, Math.floor(capacityPt(b) / lineHeightPt(b))));
   const units = unitsPerLine(b);
-  const lines = wrapLines(text, units);
+  const { lines, cont } = wrapLinesEx(text, units);
   if (lines.length <= max) return { text, pt };
   let last = lines[max - 1];
   while (last && weight(last) + 1 > units) last = last.slice(0, -1);
-  return { text: [...lines.slice(0, max - 1), last.trimEnd() + "…"].join(" "), pt };
+  return { text: joinLines([...lines.slice(0, max - 1), last.trimEnd() + "…"], cont), pt };
 }
 
 interface Entry {
@@ -132,11 +161,11 @@ function splitEntry(e: Entry, b: Box): Entry[] {
   const lineH = lineHeightPt(b);
   const headCost = lineH + PARA_AFTER_PT + HEAD_BEFORE_PT;
   const maxLines = Math.max(1, Math.floor((capacityPt(b) - headCost - PARA_AFTER_PT) / lineH));
-  const lines = wrapLines(full(e), unitsPerLine(b));
+  const { lines, cont } = wrapLinesEx(full(e), unitsPerLine(b));
   if (lines.length <= maxLines) return [e];
   const pieces: Entry[] = [];
   for (let i = 0; i < lines.length; i += maxLines) {
-    const text = lines.slice(i, i + maxLines).join(" ");
+    const text = joinLines(lines, cont, i, Math.min(lines.length, i + maxLines));
     if (i === 0) {
       const lead = e.lead && text.startsWith(e.lead) ? e.lead : undefined;
       pieces.push(lead ? { lead, text: text.slice(lead.length) } : { text });

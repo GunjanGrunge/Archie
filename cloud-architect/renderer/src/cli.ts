@@ -7,6 +7,7 @@ import { defaultCacheDir, ensureIconPacks, IconSetupError, IconSourcesError, ins
 import { diffDiagrams } from "./diff.js";
 import { folderSlug } from "./slug.js";
 import { layoutDiagram } from "./layout.js";
+import { filterDiagramByView, isViewName, VIEWS, type ViewName } from "./view.js";
 import { renderSvg } from "./svg.js";
 import { missingPackHint, validateDiagram, type Issue } from "./validate.js";
 import { toPng } from "./export/png.js";
@@ -63,10 +64,12 @@ function parseArgs(
   return { positional, options };
 }
 
+const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/;
+
 /**
  * File name stem for a diagram title: lower case, every run of characters that are not letters or digits
  * (in any script, so CJK and accented titles stay readable) becomes `-`, trimmed, at most 80 characters;
- * `diagram` when nothing is left.
+ * `diagram` when nothing is left; a Windows reserved device name (con, prn, aux, nul, com1 to com9, lpt1 to lpt9) gets `-diagram` appended.
  */
 export function slugify(title: string): string {
   const slug = title
@@ -75,7 +78,8 @@ export function slugify(title: string): string {
     .replace(/[^\p{L}\p{N}\p{M}]+/gu, "-")
     .replace(/^-+|-+$/g, "");
   const cut = [...slug].slice(0, 80).join("").replace(/-+$/, "");
-  return cut || "diagram";
+  if (!cut) return "diagram";
+  return WINDOWS_RESERVED.test(cut) ? `${cut}-diagram` : cut;
 }
 
 /** Reads and parses a JSON file; problems become a one-line message (`what` names the file's role). */
@@ -109,6 +113,18 @@ function hasInstalledPacks(catalog: IconCatalog): boolean {
 /** Cloud providers without any installed icon: their unknown icons get the "pack is not installed" hint. */
 function missingPacks(catalog: IconCatalog): Set<string> {
   return new Set((["azure", "aws", "gcp"] as const).filter((p) => catalog.list(p).length === 0));
+}
+
+/** `--view net,sec` (also repeated): the views asked for in a fixed order; undefined for all (the whole diagram). */
+function parseViews(raw: string[]): ViewName[] | undefined {
+  if (raw.length === 0) return undefined;
+  const asked = raw.flatMap((v) => v.split(",")).map((v) => v.trim().toLowerCase()).filter(Boolean);
+  const unknown = asked.filter((v) => v !== "all" && !isViewName(v));
+  if (unknown.length || asked.length === 0) {
+    throw new UsageError(`unknown view ${unknown.map((v) => `"${v}"`).join(", ") || "(none given)"}; valid views are net, sec, app and all (e.g. --view net,sec)`, true);
+  }
+  if (asked.includes("all")) return undefined;
+  return (Object.keys(VIEWS) as ViewName[]).filter((v) => asked.includes(v));
 }
 
 function parseFormats(raw: string | undefined): Format[] {
@@ -235,7 +251,20 @@ async function validate(args: string[]): Promise<number> {
 }
 
 async function render(args: string[]): Promise<number> {
-  const { positional, options } = parseArgs(args, ["formats", "out", "cache-dir"]);
+  // --view may be repeated and/or comma-separated: collect every occurrence before the generic option parsing.
+  const viewValues: string[] = [];
+  const rest: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--view") {
+      const v = args[++i];
+      if (v === undefined || v === "") throw new UsageError("--view needs a value");
+      viewValues.push(v);
+    } else if (args[i].startsWith("--view=")) {
+      viewValues.push(args[i].slice("--view=".length));
+    } else rest.push(args[i]);
+  }
+  const views = parseViews(viewValues);
+  const { positional, options } = parseArgs(rest, ["formats", "out", "cache-dir"]);
   if (positional.length !== 1) throw new UsageError("expected exactly one diagram file");
   const outOption = options.get("out");
   if (outOption === undefined) throw new UsageError("--out <dir> is required");
@@ -277,7 +306,17 @@ async function render(args: string[]): Promise<number> {
     console.error("Nothing was rendered: fix the errors above and run render again.");
     return EXIT_INVALID;
   }
-  const d = result.diagram;
+  let d = result.diagram;
+  let fileStem = slugify(d.title);
+  if (views) {
+    const filtered = filterDiagramByView(d, views);
+    if (filtered.nodes.length === 0) {
+      console.error(`no nodes with prefix ${views.map((v) => VIEWS[v].prefix).join(" or ")} in this diagram (ids not prefixed by the specialists?)`);
+      return EXIT_INVALID;
+    }
+    fileStem = `${fileStem}-${views.join("-")}`;
+    d = filtered;
+  }
 
   const layout = await layoutDiagram(d);
   // Stand-alone images stay clean; HTML and the deck show number badges that match their component lists.
@@ -297,7 +336,7 @@ async function render(args: string[]): Promise<number> {
   }
 
   mkdirSync(outDir, { recursive: true });
-  const stem = slugify(d.title);
+  const stem = fileStem;
   console.log("Wrote:");
   for (const [ext, data] of files) {
     const path = join(outDir, `${stem}.${ext}`);
@@ -883,7 +922,7 @@ const commands: Record<string, Command> = {
   },
   render: {
     summary: "Render a diagram JSON file to png, jpeg, html or pptx",
-    usage: "render <diagram.json> --out <dir> [--formats png,jpeg,html,pptx] [--cache-dir <dir>]",
+    usage: "render <diagram.json> --out <dir> [--formats png,jpeg,html,pptx] [--view net|sec|app|all[,...]] [--cache-dir <dir>]",
     run: render,
   },
   validate: {

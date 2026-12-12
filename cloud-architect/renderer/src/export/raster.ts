@@ -14,10 +14,11 @@ const FONT_FAMILY = "Noto Sans";
  * Latin/Greek/Cyrillic only. Nothing else depends on these files.
  */
 const CJK_FONT_CANDIDATES = [
-  "C:\\Windows\\Fonts\\msyh.ttc",
-  "C:\\Windows\\Fonts\\YuGothR.ttc",
-  "C:\\Windows\\Fonts\\malgun.ttf",
-  "/mnt/c/Windows/Fonts/msyh.ttc",
+  ...(process.platform === "win32"
+    ? ["C:\\Windows\\Fonts\\msyh.ttc", "C:\\Windows\\Fonts\\YuGothR.ttc", "C:\\Windows\\Fonts\\malgun.ttf"]
+    : []),
+  // WSL: the Windows fonts are reachable through the mounted drive (listed only on Linux, and only used when the file exists)
+  ...(process.platform === "linux" ? ["/mnt/c/Windows/Fonts/msyh.ttc"] : []),
   "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
   "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
   "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
@@ -85,6 +86,43 @@ export function checkWidth(width: number): void {
   if (width > MAX_WIDTH) {
     throw new RangeError(`width must be at most ${MAX_WIDTH}, got ${width}`);
   }
+}
+
+/** Narrowest default raster width (px). */
+export const MIN_DEFAULT_WIDTH = 2400;
+
+/** Native size of an SVG from its root element (`width`/`height`, else `viewBox`), or undefined when unknown. */
+export function nativeSvgSize(svg: string): { width: number; height: number } | undefined {
+  const root = svg.match(/<svg\b[^>]*>/i)?.[0];
+  if (!root) return undefined;
+  const num = (name: string) => {
+    const m = root.match(new RegExp(`\\s${name}\\s*=\\s*["']\\s*([0-9.]+)\\s*(?:px)?\\s*["']`, "i"));
+    return m ? Number(m[1]) : undefined;
+  };
+  let width = num("width");
+  let height = num("height");
+  if (!width || !height) {
+    const vb = root.match(/\sviewBox\s*=\s*["']\s*[-0-9.e]+[\s,]+[-0-9.e]+[\s,]+([0-9.]+)[\s,]+([0-9.]+)\s*["']/i);
+    if (vb) {
+      width = Number(vb[1]);
+      height = Number(vb[2]);
+    }
+  }
+  return width && height && Number.isFinite(width) && Number.isFinite(height) ? { width, height } : undefined;
+}
+
+/**
+ * Default raster width: twice the native width of the SVG (so small labels stay legible when a wide
+ * diagram is shown at slide size), at least 2400 px, at most MAX_WIDTH, and reduced (never below 2400)
+ * so that the picture stays within the megapixel cap.
+ */
+export function defaultWidth(svg: string): number {
+  const size = nativeSvgSize(svg);
+  if (!size) return MIN_DEFAULT_WIDTH;
+  let width = Math.max(MIN_DEFAULT_WIDTH, Math.round(2 * size.width));
+  width = Math.min(width, MAX_WIDTH);
+  const byPixels = Math.floor(Math.sqrt((MAX_PIXELS * size.width) / size.height));
+  return Math.max(MIN_DEFAULT_WIDTH, Math.min(width, byPixels));
 }
 
 /** Counters of WASM objects created, freed, and whose free() threw; allocated === freed + freeFailed when nothing is lost (used by tests). */

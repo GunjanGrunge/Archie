@@ -43,7 +43,7 @@ What happens:
 4. **Specialists in parallel.** Three agents run at the same time and each writes one JSON fragment: `network-topology`, `identity-security` and `compute-data`. Then `ops-cost-review` reads those three and adds operations, monitoring, cost and risk notes.
 5. **Composer.** The `composer` agent merges the four fragments with the `merge --skeleton` command, adds a small wiring pass (edges between existing nodes only), and reports problems. If something is missing, the lead re-runs only the owning agents, at most two fix cycles in total.
 6. **Validate and render.** The lead runs `validate` and then `render` for the formats you asked for.
-7. **Summary.** You get the file paths, a short architecture summary, assumptions, risks, open questions, components that have no official icon, anything the fix cycles could not resolve, and the honest limits. It offers to simplify, split into views (network, identity, application), or export other formats.
+7. **Summary.** You get the file paths, a short architecture summary, assumptions, risks, open questions, components that have no official icon, anything the fix cycles could not resolve, and the honest limits. It offers to simplify, to render one view (network, security or application) for client slides, or to export other formats.
 
 Output, in `diagrams/<slug>/` under your current working directory:
 
@@ -85,7 +85,7 @@ node renderer/bin/cloud-architect.mjs <command> [options]
 | `setup-icons [--cache-dir <dir>]` | Download and prepare the official icon packs into the cache (no-op for packs already installed). A failed provider does not stop the others. |
 | `setup-icons --from-zip <azure\|aws\|gcp> <file.zip> [--cache-dir <dir>]` | Install a manually downloaded vendor zip (behind a proxy, or when a URL has changed). See [Icon packs](#icon-packs). |
 | `validate <diagram.json> [--cache-dir <dir>]` | Check a diagram against the schema, references and icon catalog. Unknown icon IDs are warnings; everything else is an error. |
-| `render <diagram.json> --out <dir> [--formats png,jpeg,html,pptx] [--cache-dir <dir>]` | Lay out and render. Default is all four formats; `jpg` is accepted for `jpeg`. Prints the files written. |
+| `render <diagram.json> --out <dir> [--formats png,jpeg,html,pptx] [--view net\|sec\|app\|all] [--cache-dir <dir>]` | Lay out and render. Default is all four formats; `jpg` is accepted for `jpeg`. Prints the files written. `--view` renders one area only, see [Views](#views). |
 | `list-icons --provider <azure\|aws\|gcp\|onprem\|generic> [--query <text>] [--limit <n>] [--labels] [--cache-dir <dir>]` | List catalog icon IDs of one provider, optionally filtered; matches are ranked by relevance (exact ID, whole-word match, other substring), then by ID. |
 | `merge --out <diagram.json> --meta <meta.json> [--skeleton <skeleton.json>] <fragment.json>... [--cache-dir <dir>]` | Merge fragments into one validated diagram. With `--skeleton` it fails if any skeleton group, its nesting or a promised node is missing. |
 | `check-fragment <fragment.json> [--skeleton <skeleton.json>] [--prefix <net-\|sec-\|app->] [--cache-dir <dir>]` | Check one specialist fragment (shape, IDs, icons, references, skeleton and prefix rules) without writing anything. |
@@ -103,6 +103,10 @@ node renderer/bin/cloud-architect.mjs list-icons --provider azure --query firewa
 node renderer/bin/cloud-architect.mjs validate diagrams/contoso-landing-zone/diagram.json
 node renderer/bin/cloud-architect.mjs render diagrams/contoso-landing-zone/diagram.json --formats png,html --out diagrams/contoso-landing-zone/
 ```
+
+## Views
+
+`render --view net` (network), `--view sec` (identity and security) or `--view app` (application) renders only that area, for client slides where the full diagram's text is too small. Repeat the option or use commas for a union (`--view net,sec`); `all` (the default) is the whole diagram. A view keeps the nodes whose id starts with the prefix (`net-`, `sec-`, `app-`), all groups around them (up to the top), and the edges whose both ends are kept; groups left empty are dropped, the title gets a suffix such as ` (Network view)`, and the files are named `<name>-net.png` and so on, next to the full diagram. Assumptions, risks and open questions are the same in every view. Views rely on the specialists prefixing their ids, so they only work for diagrams made by the `architect` skill (or hand-made diagrams that follow the same prefixes); when no node carries the prefix the command exits with `1` and a one-line message.
 
 ## Icon packs
 
@@ -155,7 +159,7 @@ The lead (the `architect` skill) coordinates, owns the confirmation step, the sk
 ## Limits
 
 - A first draft for architect review, not a substitute for design review. Check it against the client's real constraints before it goes in front of anyone.
-- Large, dense landing zones (dozens of nodes in nested groups) produce small text at 16:9 and some long edges and line crossings. Use "simplify" or "split into views" for slides.
+- The diagram is laid out automatically at its natural aspect ratio; it is not re-flowed to 16:9. A wide diagram is therefore shrunk to fit a slide and its text gets small, and large, dense landing zones (dozens of nodes in nested groups) also have some long edges and line crossings. The remedies are "simplify" and [views](#views). PNG and JPEG are rendered at twice the diagram's native width (at least 2400 px, at most 16384 px, capped at 100 megapixels) so the text stays readable when you zoom.
 - The HTML page and the PowerPoint deck were checked by tests and XML validation, not opened in a real browser or in PowerPoint by the builders. Open each once.
 - No draw.io export, no infrastructure-as-code, no pricing: cost notes are qualitative.
 - Layout is automatic. Colour, size and position cannot be edited in the format.

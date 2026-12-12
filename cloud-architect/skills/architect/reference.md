@@ -240,6 +240,10 @@ Multi-cloud (three providers side by side; the cross-cloud links are `net-` know
 
 Link rule for such a diagram: `net-az-vpn-gateway` to `net-aws-vpn` is an edge labelled `IPsec VPN`; `net-onprem-firewall` to `net-az-expressroute-circuit` is labelled `ExpressRoute` (Direct Connect and the AWS VPN attach to the shared network account, not to a VPC); a shared identity is an edge `sec-entra-id` to `sec-aws-identity-center` labelled `SAML federation and SCIM`.
 
+## Views
+
+A dense diagram has small text on a slide, so the user may want one area at a time. Offer this only after the first render, and run it only when the user agrees: `node "<launcher>" render "diagrams/<slug>/diagram.json" --formats png,pptx --view net --out "diagrams/<slug>/"` (`--view` takes `net` (network), `sec` (identity and security), `app` (application) or `all`; repeat it or use commas for a union, for example `--view net,sec`). A view keeps the nodes whose id starts with that prefix (`net-`, `sec-`, `app-`), every group around them, and the edges whose two ends are both kept; the title gets a suffix such as ` (Network view)` and the files are named `<name>-net.<ext>` (a union `<name>-net-sec.<ext>`), next to the full diagram, which stays untouched. Views only work because the specialists prefix their ids: if the tool says no node carries the prefix, tell the user the diagram has no such components (or the ids were not prefixed) and offer to simplify instead. The assumptions, risks and open questions are the same in every view.
+
 ## requirements.md
 
 ```

@@ -7,6 +7,7 @@ import {
   NODE_FONT,
   NODE_ICON as ICON_SIZE,
   NODE_ICON_TOP,
+  NODE_W,
   NODE_LABEL_OFFSET,
   NODE_LINE_H,
   nodeLabelLines,
@@ -22,6 +23,8 @@ export interface RenderResult {
   missingIcons: string[];
   /** Icon texts that are not exact catalog ids but were drawn through an alias (prefer exact ids). */
   aliasedIcons: string[];
+  /** Where each edge label was placed (layout coordinates, before the title offset), by edge id. */
+  edgeLabelBoxes: Record<string, { x: number; y: number; w: number; h: number }>;
 }
 
 const FONT = "Segoe UI, Helvetica, Arial, sans-serif";
@@ -108,6 +111,12 @@ interface Rect {
 const EDGE_FONT = EDGE_LABEL_FONT;
 const EDGE_LINE_H = 14;
 
+/** Positions along a segment tried for a label (fraction of its length), nearest the middle first. */
+const LABEL_POSITIONS = [0.5, 0.45, 0.55, 0.4, 0.6, 0.35, 0.65, 0.3, 0.7, 0.25, 0.75, 0.2, 0.8, 0.15, 0.85, 0.1, 0.9, 0.05, 0.95];
+const overlapArea = (a: Rect, b: Rect) =>
+  Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+/** Clearance kept around a node's full box (icon and label text) when placing edge labels. */
+const NODE_LABEL_PAD = 4;
 const rectsOverlap = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 function segmentHitsRect(a: P, b: P, r: Rect): boolean {
   if (a.x === b.x) return a.x > r.x && a.x < r.x + r.w && Math.max(a.y, b.y) > r.y && Math.min(a.y, b.y) < r.y + r.h;
@@ -139,28 +148,46 @@ export function placeEdgeLabels(
     c.forEach((p, i) => segs.push({ id: "", a: p, b: c[(i + 1) % 4] }));
   }
   for (const e of edges) {
-    const lines = wrapText(e.label, EDGE_FONT, EDGE_LABEL_MAX_W, 2);
-    const w = Math.max(...lines.map((l) => textWidth(l, EDGE_FONT))) + 8;
-    const h = lines.length * EDGE_LINE_H + 2;
+    // The label may be wrapped narrower when the line between two nodes is short, as long as no text is cut.
+    const baseLines = wrapText(e.label, EDGE_FONT, EDGE_LABEL_MAX_W, 2);
+    const whole = (ls: string[]) => ls.join(" ");
+    const variants = [baseLines];
+    if (!baseLines.some((l) => l.endsWith("…"))) {
+      for (const maxW of [96, 76, 60]) {
+        const ls = wrapText(e.label, EDGE_FONT, maxW, 2);
+        if (whole(ls) === whole(baseLines) && !variants.some((v) => whole(v) === whole(ls) && v.length === ls.length && v.every((x, i) => x === ls[i]))) variants.push(ls);
+      }
+    }
     const end = e.pts[e.pts.length - 1];
     const start = e.pts[0];
     let total = 0;
     const lens = e.pts.slice(1).map((p, i) => Math.hypot(p.x - e.pts[i].x, p.y - e.pts[i].y));
     for (const l of lens) total += l;
-    let best: { score: number; box: Rect } | undefined;
+    let best: { score: number; box: Rect; lines: string[] } | undefined;
     let before = 0;
+    for (const lines of variants) {
+    const w = Math.max(...lines.map((l) => textWidth(l, EDGE_FONT))) + 8;
+    const h = lines.length * EDGE_LINE_H + 2;
+    before = 0;
     lens.forEach((len, i) => {
       const a = e.pts[i],
         b = e.pts[i + 1];
       const horizontal = a.y === b.y;
-      const beside = horizontal ? [0, -(h / 2 + 3), h / 2 + 3] : [0, -(w / 2 + 4), w / 2 + 4];
-      for (const t of [0.5, 0.4, 0.6, 0.3, 0.7, 0.35, 0.65, 0.25, 0.75, 0.2, 0.8, 0.15, 0.85])
+      // Beside the line; and, when nothing near the line is free of nodes, clear of the neighbouring node boxes
+      // (above or below a horizontal line, left or right of a vertical one), which is the last resort.
+      const near = horizontal ? [0, -(h / 2 + 3), h / 2 + 3] : [0, -(w / 2 + 4), w / 2 + 4];
+      const far = horizontal
+        ? [-(40 + h / 2), 40 + h / 2, -(48 + h / 2), 76 + h / 2, 100 + h / 2]
+        : [-(NODE_W / 2 + 6 + w / 2), NODE_W / 2 + 6 + w / 2];
+      const beside = [...near, ...far];
+      for (const t of LABEL_POSITIONS)
       for (const off of beside) {
         const on = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
         const c = horizontal ? { x: on.x, y: on.y + off } : { x: on.x + off, y: on.y };
         const box = { x: c.x - w / 2, y: c.y - h / 2, w, h };
         let score = 0;
-        for (const o of obstacles) if (rectsOverlap(box, o)) score += 1000;
+        // a node (icon and text, plus padding) hides what is drawn over it: the more of the label is covered, the worse
+        for (const o of obstacles) if (rectsOverlap(box, o)) score += 1000 + overlapArea(box, o);
         // a label must not stick out of the drawing (it would be cut off)
         if (canvas && (box.x < 2 || box.y < 2 || box.x + box.w > canvas.width - 2 || box.y + box.h > canvas.height - 2)) score += 5000;
         for (const o of softObstacles) if (rectsOverlap(box, o)) score += 400;
@@ -174,11 +201,14 @@ export function placeEdgeLabels(
         else score += 25 + Math.max(0, h + 28 - len) * 3;
         score += Math.abs(before + len * t - total / 2) * 0.05;
         if (off !== 0) score += 120; // beside the line it is less clear which line it names
-        if (!best || score < best.score - 1e-9) best = { score, box };
+        if (far.includes(off)) score += 150 + Math.abs(off) * 0.5; // away from its line: only when everything nearer is taken
+        score += (lines.length - baseLines.length) * 60; // a narrower, taller label only when it avoids a collision
+        if (!best || score < best.score - 1e-9) best = { score, box, lines };
       }
       before += len;
     });
-    if (best) placed.set(e.id, { lines, box: best.box });
+    }
+    if (best) placed.set(e.id, { lines: best.lines, box: best.box });
   }
   return placed;
 }
@@ -276,7 +306,7 @@ export function renderSvg(
     );
   }
 
-  const nodeAreas = Object.values(layout.nodes).map((b) => ({ x: b.x + 4, y: b.y + 4, w: b.w - 8, h: b.h - 8 }));
+  const nodeAreas = Object.values(layout.nodes).map((b) => ({ x: b.x - NODE_LABEL_PAD, y: b.y - NODE_LABEL_PAD, w: b.w + 2 * NODE_LABEL_PAD, h: b.h + 2 * NODE_LABEL_PAD }));
   const titleAreas = d.groups
     .filter((g) => layout.groups[g.id])
     .map((g) => ({ x: layout.groups[g.id].x, y: layout.groups[g.id].y, w: groupLabelWidth(g.label) + 20, h: 26 }));
@@ -296,10 +326,16 @@ export function renderSvg(
       `<g data-edge="${esc(e.id)}"><path d="${dpath}" fill="none" stroke="${SLATE_LIGHT}" stroke-width="1.5"` +
       (e.style === "dashed" ? ` stroke-dasharray="6 4"` : "") +
       ` marker-end="url(#ca-arrow)"/>`;
+    return s + `</g>`;
+  };
+  // Edge labels are drawn last, above groups, edge lines and nodes, so nothing can cover them.
+  const labelSvg = (e: DiagramEdge): string => {
     const lab = labels.get(e.id);
-    if (lab) {
-      const y0 = lab.box.y + 1 + EDGE_LINE_H / 2 + 4;
-      s += textLines(
+    if (!lab) return "";
+    const y0 = lab.box.y + 1 + EDGE_LINE_H / 2 + 4;
+    return (
+      `<g data-edge-label="${esc(e.id)}">` +
+      textLines(
         lab.lines,
         lab.box.x + lab.box.w / 2,
         y0,
@@ -307,9 +343,9 @@ export function renderSvg(
         EDGE_LINE_H,
         SLATE,
         ` stroke="#ffffff" stroke-width="4" stroke-linejoin="round" paint-order="stroke"`,
-      );
-    }
-    return s + `</g>`;
+      ) +
+      `</g>`
+    );
   };
   for (const e of d.edges) parts.push(edgeSvg(e));
 
@@ -342,6 +378,7 @@ export function renderSvg(
     }
     parts.push(s + `</g>`);
   }
+  for (const e of d.edges) parts.push(labelSvg(e));
   parts.push(`</g>`);
 
   const lg = [
@@ -364,5 +401,10 @@ export function renderSvg(
     `<rect width="${num(width)}" height="${num(height)}" fill="#ffffff"/>` +
     parts.join("") +
     `</svg>`;
-  return { svg, missingIcons: missing, aliasedIcons: aliased };
+  return {
+    svg,
+    missingIcons: missing,
+    aliasedIcons: aliased,
+    edgeLabelBoxes: Object.fromEntries([...labels].map(([id, l]) => [id, l.box])),
+  };
 }

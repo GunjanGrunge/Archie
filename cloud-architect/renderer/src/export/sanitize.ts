@@ -335,7 +335,7 @@ export interface AttrOut {
   value: string;
 }
 
-const HOOKS = new Set(["data-node", "data-group", "data-edge", "data-note", "data-badge", "data-legend"]);
+const HOOKS = new Set(["data-node", "data-group", "data-edge", "data-edge-label", "data-note", "data-badge", "data-legend"]);
 const ID_REFS = new Set([
   "aria-labelledby", "aria-describedby", "aria-owns", "aria-controls", "aria-details", "aria-flowto",
   "aria-activedescendant", "aria-errormessage",

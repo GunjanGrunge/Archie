@@ -1,0 +1,318 @@
+{
+  "schemaVersion": 1,
+  "title": "CON",
+  "summary": "Small AWS web shop.",
+  "requirements": [
+    "Two AZs"
+  ],
+  "useCases": [
+    "A customer buys a product"
+  ],
+  "nodes": [
+    {
+      "id": "net-users",
+      "label": "Users",
+      "icon": "generic.user",
+      "note": "Customers who use the application from any device."
+    },
+    {
+      "id": "net-internet",
+      "label": "Internet",
+      "icon": "generic.internet",
+      "note": "The public internet, entered through the load balancer and left through the egress firewall."
+    },
+    {
+      "id": "net-onprem-dc",
+      "label": "Contoso datacenter",
+      "icon": "onprem.datacenter",
+      "note": "The existing datacenter that stays connected to AWS over a private circuit."
+    },
+    {
+      "id": "net-direct-connect",
+      "label": "AWS Direct Connect",
+      "icon": "aws.direct-connect",
+      "note": "A private circuit from the datacenter that gives steady latency and bandwidth."
+    },
+    {
+      "id": "net-transit-gateway",
+      "label": "Transit Gateway",
+      "icon": "aws.transit-gateway",
+      "note": "The central router that connects the workload network, the egress network and the datacenter."
+    },
+    {
+      "id": "net-firewall",
+      "label": "AWS Network Firewall",
+      "icon": "aws.network-firewall",
+      "note": "Inspects traffic leaving for the internet and blocks anything not on the allow list."
+    },
+    {
+      "id": "net-nat",
+      "label": "NAT gateway",
+      "icon": "aws.vpc-nat-gateway",
+      "note": "Lets private servers reach the internet for updates without being reachable from it."
+    },
+    {
+      "id": "net-igw",
+      "label": "Internet gateway",
+      "icon": "aws.vpc-internet-gateway",
+      "note": "The only door between the egress network and the public internet."
+    },
+    {
+      "id": "net-alb",
+      "label": "Application Load Balancer",
+      "icon": "aws.elastic-load-balancing-application-load-balancer",
+      "note": "Spreads incoming web requests over the application servers in both Availability Zones."
+    },
+    {
+      "id": "sec-kms",
+      "label": "AWS KMS keys",
+      "icon": "aws.key-management-service",
+      "note": "Encryption keys for the database and secrets."
+    },
+    {
+      "id": "sec-secrets",
+      "label": "Secrets Manager",
+      "icon": "aws.secrets-manager",
+      "note": "Holds the database password and rotates it."
+    },
+    {
+      "id": "sec-waf",
+      "label": "AWS WAF",
+      "icon": "aws.waf",
+      "note": "Blocks common web attacks before they reach the load balancer."
+    },
+    {
+      "id": "app-ecs",
+      "label": "ECS service",
+      "icon": "aws.elastic-container-service",
+      "note": "Runs the web shop containers in both Availability Zones."
+    },
+    {
+      "id": "app-rds",
+      "label": "RDS Multi-AZ",
+      "icon": "aws.rds",
+      "note": "The orders database with a standby copy in the second zone."
+    },
+    {
+      "id": "app-cloudwatch",
+      "label": "CloudWatch",
+      "icon": "aws.cloudwatch",
+      "note": "Collects logs and metrics and raises alarms."
+    }
+  ],
+  "groups": [
+    {
+      "id": "org-root",
+      "label": "Contoso AWS Organization",
+      "provider": "aws",
+      "kind": "organization",
+      "children": [
+        "ou-infra",
+        "ou-workloads"
+      ]
+    },
+    {
+      "id": "ou-infra",
+      "label": "Infrastructure OU",
+      "provider": "aws",
+      "kind": "ou",
+      "children": [
+        "acct-network"
+      ]
+    },
+    {
+      "id": "acct-network",
+      "label": "Shared network account",
+      "provider": "aws",
+      "kind": "account",
+      "children": [
+        "vpc-egress",
+        "net-transit-gateway",
+        "net-direct-connect"
+      ]
+    },
+    {
+      "id": "vpc-egress",
+      "label": "Egress VPC 10.0.0.0/20",
+      "provider": "aws",
+      "kind": "vpc",
+      "children": [
+        "net-firewall",
+        "net-nat",
+        "net-igw"
+      ]
+    },
+    {
+      "id": "ou-workloads",
+      "label": "Workloads OU",
+      "provider": "aws",
+      "kind": "ou",
+      "children": [
+        "acct-prod"
+      ]
+    },
+    {
+      "id": "acct-prod",
+      "label": "Production account",
+      "provider": "aws",
+      "kind": "account",
+      "children": [
+        "vpc-prod",
+        "sec-kms",
+        "sec-secrets",
+        "sec-waf",
+        "app-cloudwatch"
+      ]
+    },
+    {
+      "id": "vpc-prod",
+      "label": "Production VPC 10.20.0.0/16",
+      "provider": "aws",
+      "kind": "vpc",
+      "children": [
+        "az-a",
+        "az-b",
+        "net-snet-public"
+      ]
+    },
+    {
+      "id": "net-snet-public",
+      "label": "Public subnets (AZ a and b)",
+      "provider": "aws",
+      "kind": "subnet-public",
+      "children": [
+        "net-alb"
+      ]
+    },
+    {
+      "id": "az-a",
+      "label": "Availability Zone a",
+      "provider": "aws",
+      "kind": "az",
+      "children": [
+        "app-ecs"
+      ]
+    },
+    {
+      "id": "az-b",
+      "label": "Availability Zone b",
+      "provider": "aws",
+      "kind": "az",
+      "children": [
+        "app-rds"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "net-e-users-internet",
+      "from": "net-users",
+      "to": "net-internet",
+      "label": "Browser"
+    },
+    {
+      "id": "net-e-internet-alb",
+      "from": "net-internet",
+      "to": "net-alb",
+      "label": "HTTPS 443"
+    },
+    {
+      "id": "net-e-dc-dx",
+      "from": "net-onprem-dc",
+      "to": "net-direct-connect",
+      "label": "Private circuit"
+    },
+    {
+      "id": "net-e-dx-tgw",
+      "from": "net-direct-connect",
+      "to": "net-transit-gateway",
+      "label": "Private virtual interface"
+    },
+    {
+      "id": "net-e-tgw-firewall",
+      "from": "net-transit-gateway",
+      "to": "net-firewall",
+      "label": "Inspected traffic"
+    },
+    {
+      "id": "net-e-firewall-nat",
+      "from": "net-firewall",
+      "to": "net-nat",
+      "label": "Allowed egress"
+    },
+    {
+      "id": "net-e-nat-igw",
+      "from": "net-nat",
+      "to": "net-igw",
+      "label": "Translated traffic"
+    },
+    {
+      "id": "net-e-igw-internet",
+      "from": "net-igw",
+      "to": "net-internet",
+      "label": "Internet egress",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-waf-alb",
+      "from": "sec-waf",
+      "to": "net-alb",
+      "label": "Web ACL attached",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-ecs-secrets",
+      "from": "app-ecs",
+      "to": "sec-secrets",
+      "label": "Reads secrets"
+    },
+    {
+      "id": "sec-e-rds-kms",
+      "from": "app-rds",
+      "to": "sec-kms",
+      "label": "Encrypts with key",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-alb-ecs",
+      "from": "net-alb",
+      "to": "app-ecs",
+      "label": "HTTP 8080"
+    },
+    {
+      "id": "app-e-ecs-rds",
+      "from": "app-ecs",
+      "to": "app-rds",
+      "label": "PostgreSQL 5432"
+    },
+    {
+      "id": "app-e-ecs-cw",
+      "from": "app-ecs",
+      "to": "app-cloudwatch",
+      "label": "Logs and metrics",
+      "style": "dashed"
+    }
+  ],
+  "assumptions": [
+    "One Direct Connect circuit is used first; a Site-to-Site VPN can be added as backup.",
+    "The address ranges 10.0.0.0/20 and 10.20.0.0/16 are chosen here and must be checked against the datacenter.",
+    "Single sign-on for administrators is handled outside this diagram.",
+    "Containers run on Fargate."
+  ],
+  "risks": [
+    "A single Direct Connect circuit and a single firewall are single points of failure until they are made redundant.",
+    "One region only."
+  ],
+  "openQuestions": [
+    "Which address ranges does the datacenter already use, so the VPC ranges do not overlap?",
+    "Must keys be customer-managed for compliance?"
+  ],
+  "securityNotes": [
+    "All traffic to the internet passes the network firewall in the egress VPC, where it is inspected and logged.",
+    "Data at rest is encrypted with KMS keys."
+  ],
+  "costNotes": [
+    "The Transit Gateway, NAT gateway and network firewall are billed per hour and per gigabyte processed, so central inspection becomes a main network cost as traffic grows.",
+    "NAT gateway data processing grows with image pulls."
+  ]
+}

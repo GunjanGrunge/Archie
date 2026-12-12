@@ -56,7 +56,7 @@ function segmentBox(a: P, b: P): Box {
 /** Edge label boxes read back from the SVG (text width from the font tables). */
 function labelBoxes(svg: string): { id: string; box: Box }[] {
   const boxes: { id: string; box: Box }[] = [];
-  for (const m of svg.matchAll(/<g data-edge="([^"]+)">[\s\S]*?<\/g>/g)) {
+  for (const m of svg.matchAll(/<g data-edge-label="([^"]+)">[\s\S]*?<\/g>/g)) {
     const spans = [...m[0].matchAll(/<tspan x="([^"]*)" y="([^"]*)">([^<]*)<\/tspan>/g)];
     if (!spans.length) continue;
     const w = Math.max(...spans.map((s) => textWidth(s[3], 12)));

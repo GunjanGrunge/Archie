@@ -87,8 +87,8 @@ export function checkWidth(width: number): void {
   }
 }
 
-/** Counters of WASM objects created and freed; equal when nothing is leaked (used by tests). */
-export const rasterStats = { allocated: 0, freed: 0 };
+/** Counters of WASM objects created, freed, and whose free() threw; allocated === freed + freeFailed when nothing is lost (used by tests). */
+export const rasterStats = { allocated: 0, freed: 0, freeFailed: 0 };
 
 /** Test seam: how WASM objects are freed (replaced in tests to make `free()` throw). */
 export const rasterHooks = { free: (o: { free(): void }): void => o.free() };
@@ -100,10 +100,9 @@ export const rasterHooks = { free: (o: { free(): void }): void => o.free() };
 function safeFree(o: { free(): void }): void {
   try {
     rasterHooks.free(o);
-  } catch {
-    /* nothing useful can be done; the original outcome stands */
-  } finally {
     rasterStats.freed++;
+  } catch {
+    rasterStats.freeFailed++; // counted apart so a real leak is not hidden; the original outcome stands
   }
 }
 

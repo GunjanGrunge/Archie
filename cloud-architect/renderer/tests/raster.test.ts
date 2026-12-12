@@ -92,7 +92,7 @@ describe("toPng", () => {
     await expect(toPng(tall, { width: 16000 })).rejects.toThrow(RangeError);
     const allocated = rasterStats.allocated - before.allocated;
     expect(allocated).toBeGreaterThanOrEqual(81);
-    expect(rasterStats.freed - before.freed).toBe(allocated);
+    expect(rasterStats.freed - before.freed + (rasterStats.freeFailed - before.freeFailed)).toBe(allocated);
   });
 
   it("a failing free() never hides the original render error", async () => {
@@ -110,7 +110,8 @@ describe("toPng", () => {
     } finally {
       rasterHooks.free = realFree;
     }
-    expect(rasterStats.freed - before.freed).toBe(rasterStats.allocated - before.allocated);
+    expect(rasterStats.freed - before.freed).toBe(0);
+    expect(rasterStats.freeFailed - before.freeFailed).toBe(rasterStats.allocated - before.allocated);
   });
 
   it("handles concurrent first use (cold module init)", async () => {

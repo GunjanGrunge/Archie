@@ -17,7 +17,14 @@ const here = dirname(fileURLToPath(import.meta.url));
 const rendererRoot = join(here, "..");
 const pluginRoot = join(rendererRoot, "..");
 const LAUNCHER = join(rendererRoot, "bin", "cloud-architect.mjs");
-const haveDist = existsSync(join(rendererRoot, "dist", "cli.js")) && existsSync(join(rendererRoot, "node_modules", ".install-ok"));
+const ready = () => existsSync(join(rendererRoot, "dist", "cli.js")) && existsSync(join(rendererRoot, "node_modules", ".install-ok"));
+// When the renderer is not installed or built, let the launcher try its first-run setup once (npm ci + build).
+// Without network that fails, and the test is skipped with a message instead of failing.
+if (!ready()) {
+  spawnSync(process.execPath, [LAUNCHER, "--help"], { cwd: rendererRoot, encoding: "utf8", timeout: 50_000 });
+}
+const haveDist = ready();
+if (!haveDist) console.warn("e2e-plugin: renderer is not installed or built and the first-run setup failed (offline?); test skipped");
 
 const read = (p: string) => readFileSync(p, "utf8");
 const jsonBlocks = (agent: string): string[] =>

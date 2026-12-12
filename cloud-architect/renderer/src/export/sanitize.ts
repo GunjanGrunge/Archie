@@ -234,13 +234,37 @@ interface Tag {
   attrs: Array<{ name: string; value: string }>;
 }
 
+/** Per-input scan facts that make `parseTag` linear overall (see there). */
+interface ScanCtx {
+  /** Index of the last ">" (-1 when none): a tag can only end at a ">". */
+  lastGt: number;
+  /** Index of the last double / single quote (-1 when none): a quote after it cannot be closed. */
+  lastQ: { '"': number; "'": number };
+  /** failed[p] = 1: a scan that is between attributes at position p is known to end unterminated. */
+  failed: Uint8Array;
+}
+
+function scanCtx(s: string): ScanCtx {
+  return { lastGt: s.lastIndexOf(">"), lastQ: { '"': s.lastIndexOf('"'), "'": s.lastIndexOf("'") }, failed: new Uint8Array(s.length + 1) };
+}
+
 /**
  * Parse a tag starting at `s[start] === "<"` per the HTML tokeniser rules; null if unterminated.
- * `lastGt` is the index of the last ">" in `s` (-1 when there is none): a tag can only end at a ">", so
- * a start after it is unterminated without scanning (keeps input made of many unterminated tags linear).
+ *
+ * Work is linear over all calls on one input: whether a scan fails depends only on the position it is at
+ * when it is between attributes (the top of the loop), not on where the tag started. A failing scan
+ * records every such position it passed in `ctx.failed`, and any later scan that reaches one stops at
+ * once, so no stretch of text is scanned twice by failing scans. A position after the last ">" can never
+ * succeed, and a quote after the last matching quote character can never be closed (both O(1) checks).
  */
-function parseTag(s: string, start: number, lastGt: number): Tag | null {
-  if (start > lastGt) return null;
+function parseTag(s: string, start: number, ctx: ScanCtx): Tag | null {
+  if (start > ctx.lastGt) return null;
+  const { lastGt, lastQ, failed } = ctx;
+  const visited: number[] = [];
+  const fail = (): null => {
+    for (const p of visited) failed[p] = 1;
+    return null;
+  };
   let i = start + 1;
   const isEnd = s[i] === "/";
   if (isEnd) i++;
@@ -249,8 +273,10 @@ function parseTag(s: string, start: number, lastGt: number): Tag | null {
   const name = s.slice(ns, i);
   const attrs: Tag["attrs"] = [];
   for (;;) {
+    if (i > lastGt || failed[i]) return fail();
+    visited.push(i);
     while (i < s.length && (isWs(s[i]) || (s[i] === "/" && s[i + 1] !== ">"))) i++;
-    if (i >= s.length) return null;
+    if (i >= s.length) return fail();
     if (s[i] === ">") return { end: i + 1, name, isEnd, selfClosing: false, attrs };
     if (s[i] === "/") return { end: i + 2, name, isEnd, selfClosing: true, attrs };
     const as = i++;
@@ -264,14 +290,14 @@ function parseTag(s: string, start: number, lastGt: number): Tag | null {
       while (i < s.length && isWs(s[i])) i++;
       const q = s[i];
       if (q === '"' || q === "'") {
+        if (i >= lastQ[q]) return fail(); // no closing quote anywhere after this one
         const e = s.indexOf(q, i + 1);
-        if (e < 0) return null;
         value = s.slice(i + 1, e);
         i = e + 1;
       } else {
         const vs = i;
         while (i < s.length && !isWs(s[i]) && s[i] !== ">") i++;
-        if (i >= s.length) return null;
+        if (i >= s.length) return fail();
         value = s.slice(vs, i);
       }
     }
@@ -372,7 +398,7 @@ function run(s: string, o: SanitizeOptions): { out: string; rootAttrs: AttrOut[]
   let done = false;
   let rootAttrs: AttrOut[] | null = null;
   const stack: string[] = [];
-  const lastGt = s.lastIndexOf(">");
+  const ctx = scanCtx(s);
   const open = new Map<string, number>(); // how many elements of each name are on the stack
   const push = (n: string) => {
     stack.push(n);
@@ -428,7 +454,7 @@ function run(s: string, o: SanitizeOptions): { out: string; rootAttrs: AttrOut[]
       i++;
       continue;
     }
-    const tag = parseTag(s, i, lastGt);
+    const tag = parseTag(s, i, ctx);
     if (!tag) {
       put("&lt;");
       i++;

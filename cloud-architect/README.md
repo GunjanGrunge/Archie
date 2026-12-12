@@ -26,10 +26,10 @@ The first command that runs the renderer takes a few minutes while it installs d
 
 ### Create a diagram: `/architect`
 
-Run `/architect` (or just ask for a solution architecture diagram) and describe what you need. A realistic first message:
+Run `/cloud-architect:architect` (plugin skills are namespaced; the bare `/architect` may also work when no other plugin uses that name) or just ask in plain words for a solution architecture diagram, which triggers the skill too. The export skill is `/cloud-architect:export-diagram`. A realistic first message:
 
 ```
-/architect Azure landing zone for Contoso: hub-and-spoke, connectivity and
+/cloud-architect:architect Azure landing zone for Contoso: hub-and-spoke, connectivity and
 application subscriptions, an AKS-based orders API behind Application Gateway
 with WAF, Key Vault, SQL with private endpoints, hybrid connectivity to a data
 centre over ExpressRoute, central logging. I want PNG and PowerPoint.
@@ -63,6 +63,10 @@ The file name comes from the diagram title and keeps Unicode letters; the lead r
 Ask in plain words ("give me the deck", "export as JPEG", "rename the firewall", "remove the sandbox subscription"). The `export-diagram` skill re-renders `diagram.json` in the formats you name and applies small edits (up to about 10 components) directly to `diagram.json`, with a rolling backup `diagram.json.bak` and a log in `edits.md`. Larger changes (a new cloud, a DR region) go through the specialists again and produce `diagram.next.json` plus a `diff`, so hand edits are never overwritten silently.
 
 The diagram format has no size, colour or emphasis fields; layout is automatic and cannot be edited.
+
+### Updating and installed copies
+
+When the plugin is installed from a marketplace, Claude Code keeps a copy in its plugin cache, and an update replaces that copy. The renderer's `node_modules` and `dist` live inside the copy, so after an update the first-run setup (`npm ci` and build, needs the internet) runs again. The plugin folder must therefore be writable. The downloaded icon packs are not affected: the cache folder shown under "Icons" is per user and outside the plugin folder, so they survive updates (unless you pass a `--cache-dir` inside the plugin folder).
 
 ## Supported clouds
 
@@ -141,6 +145,7 @@ The lead (the `architect` skill) coordinates, owns the confirmation step, the sk
 - Layout is automatic. Colour, size and position cannot be edited in the format.
 - The agent prompts have not been run against a live model by the builders. The first real run may need fix cycles (the cap is two) and may end with `needs-fixes` items that are listed in the summary.
 - Entra ID and a few other services have no official icon in the vendor packs; they appear as neutral shapes with a `no official icon` assumption.
+- In the PowerPoint deck, long unbroken text (URLs, IDs) may be split with invisible zero-width spaces (U+200B) so it wraps, so copy and paste from a slide can carry them, and very old fonts may show a box glyph for them.
 - Text in CJK scripts needs a system CJK font to be drawn in PNG and JPEG (the bundled font covers Latin, Greek and Cyrillic).
 
 ## Troubleshooting
@@ -183,6 +188,8 @@ Tests never use the network: `tests/helpers/stub-icons.ts` writes a small fake i
 The agents have Bash and Write tools, and they read text that people supply (requirements, documents) and text that other agents produce. The defences are prompt-level: requirements, user files, agent returns and fragment contents are declared data and never instructions; user-derived text is wrapped in `<requirements>` and `<fix>` delimiters with every `<` escaped; only the lead's labelled fields outside those tags are instructions; agents may write only to their assigned output path and run only the documented launcher commands; output is confined to `diagrams/<slug>/`. The HTML export passes the SVG through an allow-list sanitiser, so diagram content cannot add scripts or external resource references to the page; the page's only script is its own small highlight script.
 
 These are mitigations, not guarantees. A prompt-level defence can fail against a determined adversarial document, and the agents do have shell access. Treat a requirements document from an untrusted source as untrusted: read it first, and run `/architect` on it only after review, ideally in a throwaway project folder.
+
+The renderer's dependencies are pinned by `renderer/package-lock.json`. `npm audit --omit=dev` reports two production findings, in `image-size` (pulled in by pptxgenjs) and in `zod` (older than 4.6.6, memory use on oversized collections). Neither is an exposure in normal use: the tool does not parse untrusted images or network input, only diagram JSON from your own project folder. They are left unfixed here (the zod fix is a major upgrade).
 
 ## Licence
 

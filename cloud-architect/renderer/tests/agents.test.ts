@@ -144,7 +144,7 @@ describe("agent files", () => {
 
 interface Skeleton {
   groups: { id: string; label: string; provider: string; kind: string; children: string[] }[];
-  knownNodes: { id: string; label: string }[];
+  knownNodes: { id: string; label: string; group?: string }[];
 }
 type Fragment = Record<string, unknown[]>;
 interface Example {
@@ -300,7 +300,9 @@ describe("skeleton contract", () => {
     for (const g of skeleton.groups) expect(Object.keys(g).sort()).toEqual(["children", "id", "kind", "label", "provider"]);
     const ids = new Set(skeleton.groups.map((g) => g.id));
     for (const g of skeleton.groups) for (const c of g.children) expect(ids.has(c), `${g.id} child ${c}`).toBe(true);
-    for (const k of skeleton.knownNodes) expect(Object.keys(k).sort()).toEqual(["id", "label"]);
+    for (const k of skeleton.knownNodes) expect(Object.keys(k).sort()).toEqual(k.group === undefined ? ["id", "label"] : ["group", "id", "label"]);
+    for (const k of skeleton.knownNodes) if (k.group !== undefined) expect(ids.has(k.group), `${k.id} group hint ${k.group}`).toBe(true);
+    expect(skeleton.knownNodes.filter((k) => k.group !== undefined).length, "hints are shown in the example").toBeGreaterThanOrEqual(2);
     for (const name of ["identity-security", "compute-data"]) expect(skeletonBlock(load(name))).toBe(skeletonText);
   });
 
@@ -312,5 +314,229 @@ describe("skeleton contract", () => {
       expect(body).toContain("`knownNodes`");
     }
     expect(load("network-topology").body).not.toMatch(/network-topology specialist writes these groups/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Wording gaps found by the first live run: every new rule phrase is present in the right files.
+
+const THREE = ["network-topology", "identity-security", "compute-data"];
+const REFERENCE = readFileSync(join(here, "..", "..", "skills", "architect", "reference.md"), "utf8");
+/** The icon-honesty bullet of rule 1 (from its bold title to the end of the line). */
+const honestyBullet = (name: string): string => load(name).body.match(/^ {3}- \*\*Icon honesty[^\n]*$/m)?.[0] ?? "";
+
+describe("prompt wording: soft node budget", () => {
+  it.each(THREE)("%s has a soft budget (12, up to 16, never more than 18), coverage first, and reports its node count", (name) => {
+    const { body } = load(name);
+    expect(body).toMatch(/\*\*Budget \(soft\)\.\*\* Aim for about 12 nodes in your fragment, up to 16 when the use cases need them, never more than 18/);
+    expect(body).toMatch(/Covering every use-case path and every requirement beats the count/);
+    expect(body).toMatch(/keep use-case paths first, then security and DR, then nice-to-have components/);
+    expect(body).toMatch(/what you designed and its node count/);
+    expect(body).toMatch(/within the soft budget of rule 6/);
+    expect(body).not.toMatch(/At most about 12 nodes/);
+  });
+
+  it("reference.md states the budget and that ops-cost-review adds no nodes", () => {
+    expect(REFERENCE).toMatch(/About 12 nodes per specialist, up to 16 when the use cases need them, never more than 18/);
+    expect(REFERENCE).toMatch(/states its node count in its final 3-line summary/);
+    expect(REFERENCE).toMatch(/`ops-cost-review` adds no nodes/);
+  });
+});
+
+describe("prompt wording: global services, membership, placement, ownership, DR", () => {
+  it.each(["network-topology", "identity-security"])("%s leaves global and edge services ungrouped", (name) => {
+    const { body } = load(name);
+    expect(body).toMatch(/belong to no subscription, account or VPC: leave them ungrouped at top level \(no group, no `openQuestions` entry\) unless the skeleton places them/);
+  });
+  it("network-topology lists its global services, identity-security its policy and identity ones", () => {
+    expect(load("network-topology").body).toMatch(/Front Door, WAF policy, DDoS plan, CloudFront, Route 53, WAF, Shield, global DNS or CDN, SaaS, the internet, users/);
+    expect(load("identity-security").body).toMatch(/WAF policy, DDoS plan, Azure Policy, organization policies, identity providers/);
+  });
+  it("reference.md has the global-services rule", () => {
+    expect(REFERENCE).toMatch(/## Conventions shared by the specialists/);
+    expect(REFERENCE).toMatch(/Global and edge services\*\* \(Front Door, WAF policy, DDoS plan, Azure Policy, CloudFront, Route 53, WAF, Shield, global DNS or CDN, SaaS, the internet, users\) belong to no subscription, account or VPC/);
+  });
+
+  it.each(THREE)("%s places promised nodes by the group hint and lists only its own nodes as children", (name) => {
+    const { body } = load(name);
+    expect(body).toMatch(/\*\*Place promised nodes\.\*\* Put each promised node in its `group` hint; without a hint, in the skeleton group that matches its purpose \(the account, subscription or VPC where that component runs\); global services .* stay ungrouped/);
+    expect(body).toContain("known-node-group-mismatch <id>");
+    expect(body).toMatch(/\*\*Group membership\.\*\* List ONLY your own nodes as children of a group \(copy the skeleton group verbatim and add your own node ids to its `children`; `merge` unions the children from all fragments\)/);
+    expect(body).toMatch(/an edge may point to another agent's known node without listing it as a child/);
+    expect(body).toContain('`{ "id", "label", "group"? }`');
+  });
+
+  it.each(THREE)("%s names the ownership of CI/CD, SIEM, key management, CIAM and the DR counterpart", (name) => {
+    const { body } = load(name);
+    expect(body).toMatch(/CI\/CD pipelines, source repositories, infrastructure-as-code deployment, analyst and case-management consoles/);
+    expect(body).toMatch(/consent or KYC verification services/);
+    expect(body).toMatch(/central SIEM and SOC tooling, key management,? and customer identity \(CIAM\)/);
+    expect(body).toMatch(/ONE minimal DR counterpart for your critical components/);
+    expect(body).toMatch(/placed in the DR group of the skeleton/);
+  });
+  it("each specialist names ITS own DR counterpart and compute-data its CI/CD pipeline node", () => {
+    expect(load("network-topology").body).toMatch(/a DR ingress or hub gateway and the hybrid link to it/);
+    expect(load("identity-security").body).toMatch(/a replicated key vault or a multi-region KMS key/);
+    expect(load("compute-data").body).toMatch(/standby compute and a data replica/);
+    const cd = load("compute-data").body;
+    expect(cd).toMatch(/explicitly yours when the requirements call for them \(`app-` prefix\): CI\/CD pipelines/);
+    expect(cd).toMatch(/pipeline node \(CodePipeline, Azure DevOps or GitHub Actions; a neutral `generic\.service`/);
+    expect(cd).toMatch(/dashed deploy edges/);
+    expect(load("identity-security").body).toMatch(/explicitly yours when the requirements call for them: central SIEM and SOC tooling, key management, and customer identity \(CIAM\)/);
+  });
+  it("reference.md documents the ownership and DR conventions", () => {
+    expect(REFERENCE).toMatch(/\*\*Elements nobody would own otherwise\.\*\* compute-data \(`app-`\): CI\/CD pipelines/);
+    expect(REFERENCE).toMatch(/identity-security \(`sec-`\): central SIEM and SOC tooling, key management, customer identity \(CIAM\)/);
+    expect(REFERENCE).toMatch(/EACH specialist adds ONE minimal DR counterpart for its own critical components, placed in the DR group of the skeleton/);
+    expect(REFERENCE).toMatch(/\*\*Group membership\.\*\* A specialist lists ONLY its own nodes as children of a group/);
+  });
+
+  it("network-topology has the hybrid link icon line with real ids", () => {
+    const { body } = load("network-topology");
+    expect(body).toMatch(/`azure\.expressroute-circuit` for the circuit and `azure\.virtual-network-gateway` for the gateway/);
+    expect(body).toMatch(/never label a gateway "ExpressRoute"/);
+    expect(body).toContain("`aws.direct-connect`");
+    expect(body).toContain("`gcp.cloud-interconnect`");
+    expect(body).toContain("`gcp.cloud-router`");
+    expect(REFERENCE).toMatch(/\*\*Hybrid link icons\.\*\* Azure ExpressRoute: `azure\.expressroute-circuit`/);
+  });
+});
+
+describe("prompt wording: icon honesty formats (one rule, three specialists, ops and reference.md)", () => {
+  it.each(THREE)("%s carries the four formats", (name) => {
+    const b = honestyBullet(name);
+    expect(b.length, "bullet found").toBeGreaterThan(500);
+    expect(b).toMatch(/\(a\) The exact icon of the SAME service or product, even if the catalog name differs slightly .*aws\.cognito.*: no assumption/);
+    expect(b).toMatch(/\(b\) A catalog-native on-prem or generic shape that fits \(`onprem\.server` for a mainframe, `onprem\.firewall` for a datacenter firewall, `generic\.user`, `generic\.internet`\): no assumption/);
+    expect(b).toMatch(/\(c\) An icon of the same product family but a different service .*allowed ONLY with the assumption `approximate icon: <service> shown with <icon label>` and a one-sentence `note`/);
+    expect(b).toMatch(/\(d\) Nothing fits: .*`generic\.security` for SIEM and security tools, `generic\.queue` for streaming/);
+    expect(b).toMatch(/DRAW the node anyway \(never omit a component because it lacks an icon\)/);
+    expect(b).toMatch(/add EXACTLY `no official icon: <service name>` \(lowercase, this prefix\) to `assumptions`/);
+    expect(b).toMatch(/Never use another vendor product's icon/);
+  });
+  it("the honesty bullet is identical in the three specialists", () => {
+    expect(honestyBullet("identity-security")).toBe(honestyBullet("network-topology"));
+    expect(honestyBullet("compute-data")).toBe(honestyBullet("network-topology"));
+  });
+  it("reference.md defines the formats once and lists known icon gaps", () => {
+    expect(REFERENCE).toMatch(/## Icon honesty/);
+    expect(REFERENCE).toMatch(/Take the first format that fits/);
+    for (const k of ["Exact icon of the same service or product", "Catalog-native on-prem or generic shape", "Icon of the same product family", "Nothing fits"]) expect(REFERENCE).toContain(k);
+    expect(REFERENCE).toContain("`approximate icon: <service> shown with <icon label>`");
+    expect(REFERENCE).toContain("EXACTLY `no official icon: <service name>`");
+    expect(REFERENCE).toMatch(/### Known icon gaps/);
+    for (const k of ["Microsoft Entra ID tenant", "service control policies (SCP)", "GCP organization policy", "Power BI (only Power BI Embedded)", "VPC Service Controls", "Backup and DR", "central SIEM"]) expect(REFERENCE).toContain(k);
+    expect(REFERENCE).toMatch(/Data Catalog is NOT a gap/);
+  });
+  it("ops-cost-review matches both prefixes case-insensitively, summarises only above three, may run list-icons --labels", () => {
+    const { body } = load("ops-cost-review");
+    expect(body).toMatch(/starts with `no official icon:` or `approximate icon:` \(match the prefix case-insensitively\)/);
+    expect(body).toMatch(/ONLY when MORE than three components lack an exact icon/);
+    expect(body).toMatch(/read-only `list-icons --labels`/);
+    expect(body).not.toMatch(/you do not run `list-icons`/);
+  });
+});
+
+describe("prompt wording: edge ownership and duplicates", () => {
+  it.each(THREE)("%s: the owner of the source node draws the edge", (name) => {
+    const { body } = load(name);
+    expect(body).toMatch(/\*\*Edge ownership\.\*\* The owner of the SOURCE \(initiating\) node draws the edge; the owner of the target never draws it again/);
+    expect(body).toContain("`duplicate-edge-endpoints`");
+    // the arrow-direction sentence stays intact
+    expect(body).toMatch(/\*\*Arrow direction\.\*\* The arrow points from the party that initiates/);
+  });
+  it("composer fixes a duplicate edge mechanically by keeping the source owner's edge and says so in notes", () => {
+    const { body } = load("composer");
+    expect(body).toContain("warning duplicate-edge-endpoints <from> -> <to>: <id1>, <id2>");
+    expect(body).toMatch(/keep the edge of the owner of the SOURCE node/);
+    expect(body).toMatch(/\.fixed\.json/);
+    expect(body).toMatch(/say so in `notes`/);
+    expect(body).toMatch(/two trivial problems/);
+    expect(body).toMatch(/exit code 0 with a `duplicate-edge-endpoints` warning also goes on to step 5/i);
+  });
+});
+
+describe("prompt wording: ops-cost-review contract", () => {
+  const ops = () => load("ops-cost-review").body;
+  it("takes an optional SKELETON", () => {
+    expect(ops()).toMatch(/^- `SKELETON` \(optional\)/m);
+  });
+  it("writes client-ready statements", () => {
+    expect(ops()).toMatch(/no "please confirm", no meta commentary, and no mention of fragments, agents or this review inside `risks` and `openQuestions`/);
+  });
+  it("starts a risk that needs a component with `Needs <agent>:` and the worked example does so", () => {
+    expect(ops()).toMatch(/the risk text must START with `Needs <agent>:` naming the owner \(`network-topology`, `identity-security` or `compute-data`/);
+    const example = JSON.parse(jsonBlocks(load("ops-cost-review"))[0]) as { risks: string[] };
+    expect(example.risks.some((r) => /^Needs (network-topology|identity-security|compute-data): /.test(r))).toBe(true);
+    expect(ops()).toMatch(/A gap that needs two owners becomes two separate risks/);
+  });
+  it("has the priority order when over the caps", () => {
+    expect(ops()).toMatch(/DR and recovery-objective gaps, uncovered use cases and requirements, security and compliance, then cost/);
+    expect(ops()).toMatch(/merge duplicates/);
+  });
+  it("is told it adds no components, so the node budget does not apply", () => {
+    expect(ops()).toMatch(/You never add components/);
+  });
+});
+
+describe("prompt wording: composer clarifications", () => {
+  const body = () => load("composer").body;
+  it("defines an unserved use case (partial coverage counts) and reports non-use-case requirements in problems only", () => {
+    expect(body()).toMatch(/\*\*Unserved use case\.\*\* A use case whose path lacks a component that performs a named core step or capability \(for example verification, consent or DR failover\) is unserved, even if some of its components exist: partial coverage counts/);
+    expect(body()).toMatch(/Requirements that are not use cases \(CI\/CD, SIEM, DR as a standalone requirement\) are reported in `problems` only, never in `unservedUseCases`/);
+  });
+  it("maps who owns a missing component and splits multi-owner problems", () => {
+    expect(body()).toMatch(/\*\*Who owns a missing component\.\*\*/);
+    expect(body()).toMatch(/CI\/CD pipelines, source repositories, infrastructure-as-code deployment, analyst and case-management consoles, consent or KYC verification services/);
+    expect(body()).toMatch(/central SIEM and SOC tooling, customer identity \(CIAM\)/);
+    expect(body()).toMatch(/standby compute and data replicas/);
+    expect(body()).toMatch(/one `problems` entry per owner/);
+    expect(body()).toMatch(/starts with `Needs <agent>:`/);
+  });
+  it("leaves reviewer text as written", () => {
+    expect(body()).toMatch(/Never edit or shorten the `risks` and `openQuestions` of ops-cost-review/);
+  });
+  it("uses inspect instead of reading the whole diagram", () => {
+    expect(body()).toContain('node "<launcher>" inspect "<OUTPUT>"');
+    expect(body()).toMatch(/instead of reading the whole file with Read/);
+    expect(body()).toContain("--max-edges <n>");
+  });
+});
+
+describe("worked examples obey the icon-honesty and arrow-direction formats", () => {
+  const nodesOf = (e: Example) => e.fragment.nodes as { id: string; label: string; icon: string }[];
+  const STORE = /bigquery|bucket|simple-storage|cloud-storage|storage-account|database|sql|rds|dynamodb|redis|key-vault|key-management|secret|queue|pubsub|cosmos|cache/;
+  const INITIATOR = /^(reads|queries|sql queries|calls|connects|pulls|fetches|signs? in)\b/i;
+
+  it("a neutral generic shape (other than user and internet) always has its 'no official icon:' assumption", () => {
+    for (const e of examples) {
+      for (const x of nodesOf(e).filter((n) => n.icon.startsWith("generic.") && !["generic.user", "generic.internet"].includes(n.icon))) {
+        const text = (e.fragment.assumptions as string[]).join("\n").toLowerCase();
+        expect(text, `${e.agent}: ${x.id}`).toContain("no official icon: " + x.label.toLowerCase());
+      }
+    }
+  });
+  it("every approximate-icon assumption has the exact format", () => {
+    for (const e of examples) for (const a of e.fragment.assumptions as string[]) {
+      if (/^approximate icon/i.test(a)) expect(a).toMatch(/^approximate icon: .+ shown with .+/);
+      if (/^no official icon/i.test(a)) expect(a).toMatch(/^no official icon: .+/);
+    }
+  });
+  it("no edge in the examples starts at a data or key store with an initiator-style label", () => {
+    for (const e of examples) {
+      const icon = new Map(nodesOf(e).map((n) => [n.id, n.icon]));
+      for (const ed of e.fragment.edges as { id: string; from: string; label: string }[]) {
+        if (INITIATOR.test(ed.label)) expect(STORE.test(icon.get(ed.from) ?? ""), `${ed.id}`).toBe(false);
+      }
+    }
+  });
+  it("the examples create every group-hinted promised node in (or below) its hinted group, with no mismatch warning", async () => {
+    for (const k of skeleton.knownNodes as { id: string; group?: string }[]) {
+      if (k.id.startsWith("net-") && k.group) expect(skeleton.groups.some((g) => g.id === k.group), k.id).toBe(true);
+    }
+    for (const e of examples) {
+      const r = await checkWithSkeleton(e.fragment, e.agent === "ops-cost-review" ? undefined : SPECIALISTS[e.agent].prefix);
+      expect(r.text, e.agent).not.toMatch(/known-node-group-mismatch/);
+    }
   });
 });

@@ -70,7 +70,7 @@ When the plugin is installed from a marketplace, Claude Code keeps a copy in its
 
 ## Supported clouds
 
-Azure, AWS, Google Cloud, on-premises (a built-in datacentre/server/firewall shape set) and multi-cloud or hybrid designs, where each provider gets its own group tree and the clouds are joined by labelled edges between gateway nodes. Components without an official icon (for example a plain Entra ID tenant in the Azure pack) are drawn as neutral generic shapes and listed as assumptions starting `no official icon`.
+Azure, AWS, Google Cloud, on-premises (a built-in datacentre/server/firewall shape set) and multi-cloud or hybrid designs, where each provider gets its own group tree and the clouds are joined by labelled edges between gateway nodes. Components without an official icon (for example a plain Entra ID tenant in the Azure pack) are drawn as neutral generic shapes and listed as assumptions starting `no official icon`. The agents follow one icon-honesty rule: the exact icon of the same service, or a catalog-native on-prem or generic shape, needs no assumption; an icon of the same product family but a different service is allowed only with the assumption `approximate icon: <service> shown with <icon label>`; when nothing fits, a neutral shape is drawn (a component is never left out for lack of an icon) with `no official icon: <service name>`. On the HTML and PowerPoint pages both assumption kinds are shown as plain sentences; `diagram.json` keeps the original text.
 
 ## Command-line tool
 
@@ -87,10 +87,11 @@ node renderer/bin/cloud-architect.mjs <command> [options]
 | `validate <diagram.json> [--cache-dir <dir>]` | Check a diagram against the schema, references and icon catalog. Unknown icon IDs are warnings; everything else is an error. |
 | `render <diagram.json> --out <dir> [--formats png,jpeg,html,pptx] [--view net\|sec\|app\|all] [--cache-dir <dir>]` | Lay out and render. Default is all four formats; `jpg` is accepted for `jpeg`. Prints the files written. `--view` renders one area only, see [Views](#views). |
 | `list-icons --provider <azure\|aws\|gcp\|onprem\|generic> [--query <text>] [--limit <n>] [--labels] [--cache-dir <dir>]` | List catalog icon IDs of one provider, optionally filtered; matches are ranked by relevance (exact ID, whole-word match, other substring), then by ID. |
-| `merge --out <diagram.json> --meta <meta.json> [--skeleton <skeleton.json>] <fragment.json>... [--cache-dir <dir>]` | Merge fragments into one validated diagram. With `--skeleton` it fails if any skeleton group, its nesting or a promised node is missing. |
-| `check-fragment <fragment.json> [--skeleton <skeleton.json>] [--prefix <net-\|sec-\|app->] [--cache-dir <dir>]` | Check one specialist fragment (shape, IDs, icons, references, skeleton and prefix rules) without writing anything. |
+| `merge --out <diagram.json> --meta <meta.json> [--skeleton <skeleton.json>] <fragment.json>... [--cache-dir <dir>]` | Merge fragments into one validated diagram. With `--skeleton` it fails if any skeleton group, its nesting or a promised node is missing. Prints `warning duplicate-edge-endpoints <from> -> <to>: <id1>, <id2>` on stderr (exit 0, file still written) when two edges share both ends. |
+| `check-fragment <fragment.json> [--skeleton <skeleton.json>] [--prefix <net-\|sec-\|app->] [--cache-dir <dir>]` | Check one specialist fragment (shape, IDs, icons, references, skeleton and prefix rules) without writing anything. The skeleton's `knownNodes` entries may carry an optional `group` hint (`{"id","label","group"}`, a skeleton group id; any other value is a skeleton format error): the warning `known-node-group-mismatch <id>` appears when the fragment does not list the node under that group (or a group of its own nested below it). |
+| `inspect <diagram.json> [--max-edges <n>]` | Print a compact text summary of a diagram: title, counts, the group tree with the nodes in each group (`id: label [icon]`), ungrouped nodes, edges (`from -> to : label [style]`, at most `--max-edges`, default 200), and the count and first three entries of each text list. Exit 2 on unreadable JSON. |
 | `diff <a.json> <b.json>` | List added, removed and changed nodes, groups and edges, with old and new values. |
-| `slug --file <title.txt>` (or `slug <title>`) | Print the ASCII folder slug used for `diagrams/<slug>/`. The skills use the file form (the title is its first line, at most 1 KB) so that user text never reaches a shell command line. |
+| `slug --file <title.txt>` (or `slug <title>`) | Print the ASCII folder slug used for `diagrams/<slug>/` (at most 60 characters, cut at the last whole word when that keeps 20 or more). The skills use the file form (the title is its first line, at most 1 KB) so that user text never reaches a shell command line. |
 | `--help` | List the commands. |
 
 Exit codes: `0` success; `1` invalid diagram or fragment, or an unexpected error; `2` usage error or unreadable input; `3` icon setup failed (no icon pack at all could be installed, or a provider you asked for has none); `4` is returned by the launcher itself when the first-run setup (npm install or build) failed.
@@ -144,8 +145,8 @@ Only `https://` URLs are accepted (anything else makes the command exit with `2`
 Five agents, all in `agents/`, each with a narrow job and its own example fragment:
 
 - `network-topology`, `identity-security`, `compute-data`: design one area each and write one JSON fragment (nodes, groups, edges, assumptions, risks, and so on). They run in parallel, copy the shared `skeleton.json` verbatim, never invent groups, create the node IDs promised to them, and check their own file with `check-fragment` before they finish.
-- `ops-cost-review`: runs after the three, adds monitoring, backup, cost and operational risk notes; emits no edges.
-- `composer`: merges everything with `merge --skeleton`, validates, adds a wiring pass, and returns one JSON status object (`ok`, `needs-fixes` or `failed`, with problems and unserved use cases).
+- `ops-cost-review`: runs after the three (and may read the skeleton), adds monitoring, backup, cost and operational risk notes in client-ready wording (a gap that needs a component starts with `Needs <agent>:`); emits no edges.
+- `composer`: merges everything with `merge --skeleton`, fixes dangling and duplicate edges mechanically, uses `inspect` rather than reading a large `diagram.json`, validates, adds a wiring pass, and returns one JSON status object (`ok`, `needs-fixes` or `failed`, with problems and unserved use cases).
 
 The lead (the `architect` skill) coordinates, owns the confirmation step, the skeleton and the fix cycles, and never fixes `diagram.json` by hand.
 

@@ -178,7 +178,8 @@ describe("architect skill", () => {
     for (const g of sk.groups) expect(Object.keys(g).sort()).toEqual(["children", "id", "kind", "label", "provider"]);
     const ids = new Set(sk.groups.map((g) => g.id));
     for (const g of sk.groups) for (const c of g.children as string[]) expect(ids.has(c), c).toBe(true);
-    for (const k of sk.knownNodes) expect(Object.keys(k).sort()).toEqual(["id", "label"]);
+    for (const k of sk.knownNodes) expect(Object.keys(k).sort()).toEqual(k.group === undefined ? ["id", "label"] : ["group", "id", "label"]);
+    for (const k of sk.knownNodes) if (k.group !== undefined) expect(ids.has(k.group), `${k.id} group hint`).toBe(true);
     const knownIds = sk.knownNodes.map((k) => k.id as string);
     expect(knownIds).toEqual(expect.arrayContaining(["net-users", "net-internet"]));
     for (const id of knownIds) expect(id).toMatch(/^(net|sec|app)-/);
@@ -542,5 +543,43 @@ describe("architect step 7 lists every composer field of the contract", () => {
     const step7 = body.split("\n").find((l) => l.startsWith("7. **Composer.**"))!;
     for (const f of fields) expect(step7, f).toContain(`\`${f}\``);
     expect(step7).toMatch(/working folder/);
+  });
+});
+
+describe("architect skill: wording gaps of the first live run", () => {
+  const architect = skill("architect");
+  const ref = readFileSync(join(skillsDir, "architect", "reference.md"), "utf8");
+
+  it("step 5 tells the lead to add a group hint to every known node and to check the hints", () => {
+    const step5 = architect.body.split("\n").find((l) => l.startsWith("5. **Skeleton.**"))!;
+    expect(step5).toMatch(/Give EVERY known node a `group` hint/);
+    expect(step5).toMatch(/\{"id","label","group"\}/);
+    expect(step5).toMatch(/global services \(users, internet, CDN, DNS, WAF, SaaS\), which stay ungrouped/);
+    expect(step5).toMatch(/every `group` hint is a group in the file/);
+  });
+
+  it("ops-cost-review gets SKELETON in step 6 and in the contract", () => {
+    const step6 = architect.body.split("\n").find((l) => l.startsWith("6. **Specialists.**"))!;
+    expect(step6).toMatch(/spawn `ops-cost-review` with `FRAGMENTS` \(the three paths\), `SKELETON` and its `OUTPUT`/);
+    const line = section(architect.body, "Agent input contract").split("\n").find((l) => l.startsWith("- `ops-cost-review`"))!;
+    expect(line).toContain("`SKELETON` (optional");
+    expect(ref).toMatch(/Example message to `ops-cost-review`/);
+    expect(ref).toMatch(/SKELETON: \/work\/diagrams\/contoso\/fragments\/skeleton\.json\nOUTPUT: \/work\/diagrams\/contoso\/fragments\/ops-cost-review\.json/);
+  });
+
+  it("the summary asks for approximate icons as well as missing ones", () => {
+    expect(architect.body).toMatch(/`no official icon` or `approximate icon`/);
+  });
+
+  it("reference.md documents the group hint and the new slug cut", () => {
+    expect(ref).toMatch(/`knownNodes` are `\{id, label, group\?\}` entries/);
+    expect(ref).toMatch(/`known-node-group-mismatch <id>`/);
+    expect(ref).toMatch(/A `group` that is not a skeleton group id is a skeleton format error/);
+    expect(ref).toMatch(/cut at the last hyphen at or before character 60 when that leaves at least 20 characters, so the name ends on a whole word; otherwise a hard cut at 60; never a trailing hyphen/);
+  });
+
+  it("reference.md has one ops-cost-review wording convention", () => {
+    expect(ref).toMatch(/A gap that needs a component starts with `Needs <agent>:`/);
+    expect(ref).toMatch(/keep, in this order: DR and recovery-objective gaps, uncovered use cases and requirements, security and compliance, cost/);
   });
 });

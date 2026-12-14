@@ -322,7 +322,7 @@ function vocabulary(): Record<string, Set<string>> {
 
 interface SkeletonEx {
   groups: { id: string; label: string; provider: string; kind: string; children: string[] }[];
-  knownNodes: { id: string; label: string }[];
+  knownNodes: { id: string; label: string; group?: string }[];
 }
 const block = (tag: string): string | undefined => reference.match(new RegExp("```json " + tag + "\\r?\\n([\\s\\S]*?)```"))?.[1];
 const SKELETONS = ["skeleton", "aws-skeleton", "gcp-skeleton", "multicloud-skeleton"] as const;
@@ -398,6 +398,7 @@ describe("reference.md: AWS, GCP and multi-cloud skeletons and network fragments
     const code = await main(["check-fragment", writeJson("net.json", fragment), "--skeleton", skPath, "--prefix", "net-", "--cache-dir", cache]);
     expect(code, c.out + c.err).toBe(0);
     expect(c.out + c.err).not.toMatch(/^error/m);
+    expect(c.out + c.err).not.toMatch(/known-node-group-mismatch/);
     vi.restoreAllMocks();
 
     // companion fragments for the other prefixes, generated from the skeleton's knownNodes (tests only)
@@ -575,5 +576,69 @@ describe.skipIf(!HAVE_REAL)("names: no cross-vendor ambiguity (REAL packs)", () 
     };
     for (const [name, id] of Object.entries(want)) expect(catalog.resolve(name)?.id, name).toBe(id);
     for (const gone of ["Key Management Service", "Identity and Access Management", "Pubsub", "WAF"]) expect(catalog.resolve(gone), gone).toBeUndefined();
+  });
+});
+
+describe("reference.md skeleton examples carry group hints", () => {
+  it.each(SKELETONS)("%s: every known node has a valid group hint except the global ones", (tag) => {
+    const sk = skeletonOf(tag);
+    const ids = new Set(sk.groups.map((g) => g.id));
+    for (const k of sk.knownNodes) {
+      if (k.id === "net-users" || k.id === "net-internet") {
+        expect(k.group, k.id).toBeUndefined();
+      } else {
+        expect(k.group, k.id).toBeDefined();
+        expect(ids.has(k.group!), `${k.id} -> ${k.group}`).toBe(true);
+      }
+    }
+  });
+});
+
+// The ids and gaps named in the prompts are checked against the REAL catalog when it is available.
+describe.skipIf(!HAVE_REAL)("prompt claims about icons (REAL packs)", () => {
+  async function ids(provider: string, query: string): Promise<string[]> {
+    const c = capture();
+    const code = await main(["list-icons", "--provider", provider, "--query", query, "--limit", "100", "--cache-dir", REAL_CACHE]);
+    const out = c.out;
+    vi.restoreAllMocks();
+    expect(code === 0 || code === 1).toBe(true);
+    return out.split("\n").map((l) => l.split("\t")[0].trim()).filter(Boolean);
+  }
+  it.each([
+    ["azure", "expressroute-circuit", "azure.expressroute-circuit"],
+    ["azure", "virtual-network-gateway", "azure.virtual-network-gateway"],
+    ["aws", "direct-connect", "aws.direct-connect"],
+    ["gcp", "cloud-interconnect", "gcp.cloud-interconnect"],
+    ["gcp", "cloud-router", "gcp.cloud-router"],
+    ["aws", "cognito", "aws.cognito"],
+    ["gcp", "data-catalog", "gcp.data-catalog"],
+  ])("%s %s exists as %s", async (provider, query, id) => {
+    expect(await ids(provider, query)).toContain(id);
+  });
+
+  it("the prompts name these ids", () => {
+    const net = agentBody("network-topology");
+    for (const id of ["azure.expressroute-circuit", "azure.virtual-network-gateway", "aws.direct-connect", "gcp.cloud-interconnect", "gcp.cloud-router"]) expect(net).toContain(id);
+  });
+
+  it.each([
+    ["azure", "entra-id", /^azure\.entra-id$/],
+    ["azure", "entra-id-tenant", /./],
+    ["aws", "scp", /./],
+    ["aws", "service-control", /./],
+    ["gcp", "organization-policy", /./],
+    ["azure", "power-bi", /^azure\.power-bi$/],
+    ["gcp", "vpc-service-controls", /./],
+    ["gcp", "backup", /./],
+    ["gcp", "backup-and-dr", /./],
+    ["azure", "siem", /./],
+    ["aws", "siem", /./],
+    ["gcp", "siem", /./],
+  ])("known icon gap holds: %s '%s' has no matching icon", async (provider, query, pattern) => {
+    const found = await ids(provider, query);
+    expect(found.filter((i) => pattern.test(i)), `${provider} ${query}`).toEqual([]);
+  });
+  it("Power BI exists only as Embedded", async () => {
+    expect((await ids("azure", "power-bi")).sort()).toEqual(["azure.power-bi-embedded"]);
   });
 });

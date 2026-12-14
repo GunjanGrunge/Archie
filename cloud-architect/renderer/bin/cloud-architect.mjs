@@ -54,18 +54,30 @@ function npm(args) {
   return undefined;
 }
 
+/** A developer checkout (test tooling installed, or both src/ and tests/ next to the launcher): never stripped to production dependencies. */
+function isDevCheckout() {
+  return existsSync(join(modulesPath, "vitest")) || (existsSync(srcPath) && existsSync(join(root, "tests")));
+}
+
 function setup() {
   if (needsInstall()) {
-    // A node_modules without the marker may be a working install from before the marker existed, or the
-    // leftover of an interrupted one: install over it, and remove it only if the install fails.
-    const flags = ["--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund", "--loglevel=error"];
-    const failure = npm([existsSync(join(root, "package-lock.json")) ? "ci" : "install", ...flags]);
-    if (failure) {
-      rmSync(modulesPath, { recursive: true, force: true }); // so the next run installs again
-      return failure;
+    const dev = isDevCheckout();
+    if (dev && existsSync(join(modulesPath, "typescript", "package.json"))) {
+      // Complete enough to build: keep it exactly as it is (an `npm ci --omit=dev` would strip vitest and friends).
+      writeFileSync(okMarker, new Date().toISOString());
+    } else {
+      // A node_modules without the marker may be a working install from before the marker existed, or the
+      // leftover of an interrupted one: install over it, and remove it only if the install fails.
+      // End users get the lightweight install; a dev checkout without node_modules gets the FULL one.
+      const flags = [...(dev ? [] : ["--omit=dev"]), "--ignore-scripts", "--no-audit", "--no-fund", "--loglevel=error"];
+      const failure = npm([existsSync(join(root, "package-lock.json")) ? "ci" : "install", ...flags]);
+      if (failure) {
+        rmSync(modulesPath, { recursive: true, force: true }); // so the next run installs again
+        return failure;
+      }
+      mkdirSync(modulesPath, { recursive: true });
+      writeFileSync(okMarker, new Date().toISOString());
     }
-    mkdirSync(modulesPath, { recursive: true });
-    writeFileSync(okMarker, new Date().toISOString());
   }
   if (needsBuild()) return npm(["run", "build"]);
   return undefined;

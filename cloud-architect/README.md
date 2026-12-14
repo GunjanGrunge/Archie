@@ -188,7 +188,7 @@ npm test           # vitest
 STRESS=1 npm test  # also runs the 200- and 300-node layout stress tests (about 25 s extra)
 ```
 
-The launcher's first-run install is lighter than this: `npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error`. It installs only what rendering needs (the runtime packages plus `typescript` and `@types/node`, which `npm run build` needs, so they are listed under `dependencies`), skips install scripts, and prints no audit summary. In a development checkout use the full `npm ci` above; the end-to-end test marks such an install as complete (`node_modules/.install-ok`) so the launcher does not run over it and strip the test tooling.
+The launcher's first-run install is lighter than this: `npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error`. It installs only what rendering needs (the runtime packages plus `typescript` and `@types/node`, which `npm run build` needs, so they are listed under `dependencies`), skips install scripts, and prints no audit summary. The launcher recognises a development checkout (`node_modules/vitest` exists, or both `src/` and `tests/` sit next to it) and never strips it: with `typescript` present it only writes `node_modules/.install-ok` and builds a missing or stale `dist`; without `node_modules` it runs the FULL `npm ci` (no `--omit=dev`). End-user installs (no `tests/` folder, no vitest) keep the lightweight install.
 
 Layout of the repository:
 
@@ -204,7 +204,7 @@ renderer/                    the TypeScript renderer and CLI
 NOTICE.md                    third-party notices
 ```
 
-The tests do not download icon packs or call the network for rendering: `tests/helpers/stub-icons.ts` writes a small fake icon cache that looks fully installed, so no download is attempted, and downloads are tested with an injected `fetch`. One exception: `tests/e2e-plugin.test.ts` drives the real launcher through the whole pipeline (with such a stub cache), and when `renderer/dist` or the install marker is missing it first lets the launcher run its first-run setup (`npm ci --omit=dev` and the build), which needs the npm registry; if that fails (offline) the test is skipped with a message. A few suites additionally compare against the real downloaded icon packs when a cache exists at `.superpowers/sdd/2026-12-09-solution-architecture-plugin/icon-cache` (a developer-only folder that is git-ignored; produce it with `node dist/cli.js setup-icons --cache-dir <that folder>`); without it they skip.
+The tests do not download icon packs or call the network for rendering: `tests/helpers/stub-icons.ts` writes a small fake icon cache that looks fully installed, so no download is attempted, and downloads are tested with an injected `fetch`. One exception: `tests/e2e-plugin.test.ts` drives the real launcher through the whole pipeline (with such a stub cache), and when `renderer/dist` or the install marker is missing it lets the launcher write the marker and build (offline, only with a complete `node_modules`); without `node_modules` the test is skipped with a message instead of running a network install. A few suites additionally compare against the real downloaded icon packs when a cache exists at `.superpowers/sdd/2026-12-09-solution-architecture-plugin/icon-cache` (a developer-only folder that is git-ignored; produce it with `node dist/cli.js setup-icons --cache-dir <that folder>`); without it they skip.
 
 ## Security notes
 

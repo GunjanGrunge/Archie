@@ -223,6 +223,64 @@ describe("launcher first-run setup", () => {
     expect(r.stdout).toContain("built x");
   });
 
+  describe("development checkout safeguard", () => {
+    const FLAGS_DEV = "--ignore-scripts --no-audit --no-fund --loglevel=error";
+    const pkg = (root: string, name: string) => {
+      mkdirSync(join(root, "node_modules", name), { recursive: true });
+      writeFileSync(join(root, "node_modules", name, "package.json"), "{}");
+    };
+
+    it.runIf(posix)("a checkout with vitest installed is never reinstalled or stripped: marker written, only the build runs", () => {
+      const root = fakeRenderer();
+      pkg(root, "vitest");
+      pkg(root, "typescript");
+      const { env, log } = fakeNpm();
+      expect(run(root, ["x"], env).status).toBe(0);
+      expect(calls(log)).toEqual(["run build"]);
+      expect(existsSync(join(root, "node_modules", "vitest", "package.json"))).toBe(true);
+      expect(existsSync(join(root, "node_modules", ".install-ok"))).toBe(true);
+    });
+
+    it.runIf(posix)("a complete dev install with a current dist runs no npm at all", () => {
+      const root = fakeRenderer();
+      pkg(root, "vitest");
+      pkg(root, "typescript");
+      mkdirSync(join(root, "dist"));
+      writeFileSync(join(root, "dist", "cli.js"), STUB_CLI);
+      const { env, log } = fakeNpm();
+      expect(run(root, ["x"], env).status).toBe(7);
+      expect(calls(log)).toEqual([]);
+      expect(existsSync(join(root, "node_modules", ".install-ok"))).toBe(true);
+    });
+
+    it.runIf(posix)("src/ and tests/ without node_modules is a dev checkout: a FULL npm ci, never --omit=dev", () => {
+      const root = fakeRenderer();
+      mkdirSync(join(root, "src"));
+      mkdirSync(join(root, "tests"));
+      writeFileSync(join(root, "package-lock.json"), "{}");
+      const { env, log } = fakeNpm();
+      expect(run(root, ["x"], env).status).toBe(0);
+      expect(calls(log)).toEqual([`ci ${FLAGS_DEV}`, "run build"]);
+      expect(calls(log).join("\n")).not.toContain("--omit=dev");
+    });
+
+    it.runIf(posix)("a dev checkout whose node_modules lacks typescript is installed in full, not omitted", () => {
+      const root = fakeRenderer();
+      pkg(root, "vitest");
+      const { env, log } = fakeNpm();
+      expect(run(root, ["x"], env).status).toBe(0);
+      expect(calls(log)).toEqual([`install ${FLAGS_DEV}`, "run build"]);
+    });
+
+    it.runIf(posix)("an end-user layout (src/ but no tests/, no vitest) keeps the lightweight --omit=dev install", () => {
+      const root = fakeRenderer();
+      mkdirSync(join(root, "src"));
+      const { env, log } = fakeNpm();
+      expect(run(root, ["x"], env).status).toBe(0);
+      expect(calls(log)).toEqual([`install ${FLAGS}`, "run build"]);
+    });
+  });
+
   it.runIf(posix)("takes over a stale lock left by a dead process", () => {
     const root = fakeRenderer();
     mkdirSync(join(root, ".first-run.lock"));

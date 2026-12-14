@@ -18,19 +18,15 @@ const rendererRoot = join(here, "..");
 const pluginRoot = join(rendererRoot, "..");
 const LAUNCHER = join(rendererRoot, "bin", "cloud-architect.mjs");
 const ready = () => existsSync(join(rendererRoot, "dist", "cli.js")) && existsSync(join(rendererRoot, "node_modules", ".install-ok"));
-// A development checkout (full `npm ci`, built) has no launcher marker. The launcher's first-run install omits
-// dev dependencies, so it must not run over such a checkout and strip vitest: mark the dev install as complete.
-if (!ready() && existsSync(join(rendererRoot, "dist", "cli.js")) && existsSync(join(rendererRoot, "node_modules", "vitest"))) {
-  writeFileSync(join(rendererRoot, "node_modules", ".install-ok"), "marked by tests/e2e-plugin.test.ts: development install\n");
-}
-// When the renderer is not installed or built, let the launcher try its first-run setup once (npm ci --omit=dev + build).
-// That is the one place where the test suite may touch the network (the npm registry); without network it fails,
-// and the test is skipped with a message instead of failing.
-if (!ready()) {
-  spawnSync(process.execPath, [LAUNCHER, "--help"], { cwd: rendererRoot, encoding: "utf8", timeout: 50_000 });
+// This file lives in a development checkout (tests/ next to src/), where the launcher never reinstalls or strips
+// node_modules: with a complete install (typescript present) it only writes its marker and builds a missing or stale
+// dist, offline. Without node_modules the first-run setup would need the network (a full npm ci), so the test is
+// skipped with a message instead of running it.
+if (!ready() && existsSync(join(rendererRoot, "node_modules", "typescript", "package.json"))) {
+  spawnSync(process.execPath, [LAUNCHER, "--help"], { cwd: rendererRoot, encoding: "utf8", timeout: 120_000 });
 }
 const haveDist = ready();
-if (!haveDist) console.warn("e2e-plugin: renderer is not installed or built and the first-run setup failed (offline?); test skipped");
+if (!haveDist) console.warn("e2e-plugin: renderer is not installed or built (run `npm ci` and `npm run build` in renderer/); test skipped");
 
 const read = (p: string) => readFileSync(p, "utf8");
 const jsonBlocks = (agent: string): string[] =>

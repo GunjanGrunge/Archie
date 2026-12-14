@@ -858,8 +858,20 @@ async function checkFragment(args: string[]): Promise<number> {
   if (prefix !== undefined) {
     for (const [k, hint] of skeleton?.hints ?? []) {
       if (!k.startsWith(prefix) || !nodeIds.has(k)) continue;
-      const host = groups.find((g) => g.id === hint);
-      if (!host || !Array.isArray(host.children) || !host.children.includes(k)) {
+      // the node may sit in the hinted group itself or in a group of the fragment nested below it (for example a subnet)
+      const below = new Set<string>();
+      const stack = [hint];
+      let found = false;
+      while (stack.length && !found) {
+        const gid = stack.pop()!;
+        if (below.has(gid)) continue;
+        below.add(gid);
+        const host = groups.find((g) => g.id === gid);
+        if (!host || !Array.isArray(host.children)) continue;
+        if (host.children.includes(k)) found = true;
+        else for (const c of host.children) if (str(c) && groupIds.has(c)) stack.push(c);
+      }
+      if (!found) {
         add("warning", "known-node-group-mismatch", k, `The skeleton places "${k}" in group "${hint}", but your fragment does not list it as a child of that group (copy the group and add the node to its children)`);
       }
     }

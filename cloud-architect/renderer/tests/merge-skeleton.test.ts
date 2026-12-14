@@ -133,6 +133,16 @@ describe("skeleton group hints on knownNodes", () => {
     expect(r.out).toMatch(/warning known-node-group-mismatch net-fw /);
   });
 
+  it("accepts the node in a group of the fragment that is nested below the hinted group (a subnet)", async () => {
+    const nested = w("frag.json", frag({
+      nodes: [{ ...node("net-fw"), note: "n" }],
+      groups: [group("tenant", ["vnet-hub"]), group("vnet-hub", ["net-snet"]), group("net-snet", ["net-fw"])],
+    }));
+    const r = await check(sk([{ id: "net-fw", label: "FW", group: "vnet-hub" }]), nested);
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).not.toMatch(/known-node-group-mismatch/);
+  });
+
   it("a hint that is not a skeleton group id is a skeleton format error (check-fragment and merge)", async () => {
     const bad = sk([{ id: "net-fw", label: "FW", group: "vnet-nope" }]);
     const r = await check(bad, fragmentFile(["net-fw"]));

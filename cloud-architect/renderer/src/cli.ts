@@ -729,6 +729,8 @@ function checkSkeleton(skeleton: SkeletonInfo, d: { nodes: { id: string }[]; gro
   return out;
 }
 
+const FRAGMENT_NODE_BUDGET = 18;
+
 async function checkFragment(args: string[]): Promise<number> {
   const { positional, options } = parseArgs(args, ["skeleton", "cache-dir", "prefix"]);
   if (positional.length !== 1) throw new UsageError("expected exactly one fragment file");
@@ -890,6 +892,9 @@ async function checkFragment(args: string[]): Promise<number> {
     }
   }
 
+  if (nodes.length > FRAGMENT_NODE_BUDGET) {
+    add("warning", "node-budget", String(nodes.length), `The fragment has ${nodes.length} nodes (soft budget ${FRAGMENT_NODE_BUDGET}); expected only when a fix needed more, and then the new total belongs in the summary and in assumptions`);
+  }
   for (const i of issues) console.log(`${i.severity} ${i.code} ${i.ref} ${i.message}`);
   const errors = issues.filter((i) => i.severity === "error").length;
   const warnings = issues.length - errors;

@@ -578,6 +578,22 @@ describe("architect skill: wording gaps of the first live run", () => {
     expect(ref).toMatch(/cut at the last hyphen at or before character 60 when that leaves at least 20 characters, so the name ends on a whole word; otherwise a hard cut at 60; never a trailing hyphen/);
   });
 
+  it("batch A: reference.md documents the budget override, Wiring hints, ownership, revision exceptions and re-review", () => {
+    expect(ref).toMatch(/A `Fix needed:` block overrides the budget/);
+    expect(ref).toMatch(/`node-budget <count>`/);
+    expect(ref).toMatch(/Omitted for budget: <component>/);
+    expect(ref).toMatch(/`Wiring: <own node id> -> <component> \(<purpose>\)`/);
+    expect(ref).toMatch(/compute-data also owns workload monitoring and alerting/);
+    expect(ref).toMatch(/security logging and threat detection/);
+    expect(ref).toMatch(/\*\*Revision exceptions\.\*\*/);
+    expect(ref).toMatch(/\*\*Re-review\.\*\*/);
+  });
+
+  it("batch A: the architect skill re-runs ops-cost-review after every fix cycle, before the final composer run", () => {
+    const body = readFileSync(join(skillsDir, "architect", "SKILL.md"), "utf8");
+    expect(body).toMatch(/ALWAYS re-run `ops-cost-review` after any fix cycle, even when it is not named, WITHOUT a `Fix needed:` marker/);
+  });
+
   it("reference.md has one ops-cost-review wording convention", () => {
     expect(ref).toMatch(/A gap that needs a component starts with `Needs <agent>:`/);
     expect(ref).toMatch(/keep, in this order: DR and recovery-objective gaps, uncovered use cases and requirements, security and compliance, cost/);

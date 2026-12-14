@@ -52,12 +52,12 @@ describe("agent files", () => {
     expect(toolsOf(a).length).toBeGreaterThan(0);
   });
 
-  it.each(Object.keys(SPECIALISTS))("%s has Read, Write and Bash only", (name) => {
-    expect(toolsOf(load(name)).sort()).toEqual(["Bash", "Read", "Write"]);
+  it.each(Object.keys(SPECIALISTS))("%s has Read, Write, Edit and Bash only", (name) => {
+    expect(toolsOf(load(name)).sort()).toEqual(["Bash", "Edit", "Read", "Write"]);
   });
 
-  it("composer has Bash, Read and Write", () => {
-    expect(toolsOf(load("composer")).sort()).toEqual(["Bash", "Read", "Write"]);
+  it("composer has Bash, Read, Write and Edit", () => {
+    expect(toolsOf(load("composer")).sort()).toEqual(["Bash", "Edit", "Read", "Write"]);
   });
 
   it.each(ALL)("%s takes the launcher path from its input, with the plugin-root path only as a fallback", (name) => {
@@ -330,7 +330,7 @@ describe("prompt wording: soft node budget", () => {
     const { body } = load(name);
     expect(body).toMatch(/\*\*Budget \(soft\)\.\*\* Aim for about 12 nodes in your fragment, up to 16 when the use cases need them, never more than 18/);
     expect(body).toMatch(/Covering every use-case path and every requirement beats the count/);
-    expect(body).toMatch(/keep use-case paths first, then security and DR, then nice-to-have components/);
+    expect(body).toMatch(/use-case paths, DR counterparts, security, then monitoring and backup, then nice-to-have components/);
     expect(body).toMatch(/what you designed and its node count/);
     expect(body).toMatch(/within the soft budget of rule 6/);
     expect(body).not.toMatch(/At most about 12 nodes/);
@@ -500,6 +500,69 @@ describe("prompt wording: composer clarifications", () => {
     expect(body()).toContain('node "<launcher>" inspect "<OUTPUT>"');
     expect(body()).toMatch(/instead of reading the whole file with Read/);
     expect(body()).toContain("--max-edges <n>");
+  });
+});
+
+describe("prompt wording: batch A (budget override, wiring hints, ownership, revision, tools, composer)", () => {
+  it.each(THREE)("%s: a Fix needed block overrides the node budget and never deletes nodes", (name) => {
+    const { body } = load(name);
+    expect(body).toMatch(/\*\*A `Fix needed:` block overrides the budget:\*\*/);
+    expect(body).toMatch(/NEVER delete existing nodes to make room/);
+    expect(body).toContain("Node budget exceeded to cover: <what>");
+    expect(body).toContain("`node-budget <count>`");
+    expect(body).toContain("Omitted for budget: <component>");
+    expect(body).toMatch(/use-case paths, DR counterparts, security, then monitoring and backup, then nice-to-have/);
+  });
+  it.each(THREE)("%s: links to another specialist's new nodes become Wiring: assumptions", (name) => {
+    const { body } = load(name);
+    expect(body).toContain("`Wiring: <your node id> -> <component> (<purpose>)`");
+    expect(body).toMatch(/do NOT draw the edge/);
+  });
+  it.each(THREE)("%s: revision exceptions (hint moves, assumption format, DR counterpart) and Edit on OUTPUT", (name) => {
+    const { body } = load(name);
+    expect(body).toMatch(/skeleton `group` hints changed, nodes may be moved to their hinted group/);
+    expect(body).toMatch(/`No official icon:` becomes `no official icon:`/);
+    expect(body).toMatch(/ONE minimal counterpart per critical component/);
+    expect(body).toMatch(/Edit on `OUTPUT`, or rewrite it with Write/);
+  });
+  it.each(ALL)("%s: no helper scripts, single plain launcher calls, no globs", (name) => {
+    const { body } = load(name);
+    expect(body).toMatch(/never write helper scripts \(no `node -e`, python or shell loops/);
+    expect(body).toMatch(/single plain commands with the launcher path in quotes/);
+    expect(body).toMatch(/globs or wildcards/);
+  });
+  it("ownership gaps: monitoring and backup are compute-data, security logging is identity-security", () => {
+    for (const name of [...THREE, "ops-cost-review", "composer"]) {
+      const { body } = load(name);
+      expect(body, name).toMatch(/workload monitoring and alerting|monitoring and alerts for the workload/);
+      expect(body, name).toMatch(/backup and restore|backup of its data/);
+      expect(body, name).toMatch(/security logging/i);
+    }
+    expect(load("network-topology").body).toMatch(/Network flow logs are optional for you/);
+  });
+  it("ops-cost-review: re-review rewrites freely, Summary only above three missing icons", () => {
+    const { body } = load("ops-cost-review");
+    expect(body).toMatch(/A re-review without a `Fix needed:` marker/);
+    expect(body).toMatch(/rewrite `OUTPUT` freely from them, dropping findings that are resolved/);
+    expect(body).toMatch(/`Summary:` sentence/);
+  });
+  it("composer: Wiring hints, regenerated meta and wiring, title guard, scope and overlap rules, duplicate exception", () => {
+    const { body } = load("composer");
+    expect(body).toContain("`Wiring: <node id> -> <component> (<purpose>)`");
+    expect(body).toMatch(/regenerate `meta.json` AND `wiring.json` from the CURRENT fragments/);
+    expect(body).toMatch(/One extra `merge` is also allowed after you add wiring or unserved-use-case risks/);
+    expect(body).toMatch(/Title guard/);
+    expect(body).toMatch(/confirm that the title is the META title/);
+    expect(body).toMatch(/payments-only DR does not make a DR use case unserved/);
+    expect(body).toMatch(/ONE `problems` entry per owning agent plus the `unservedUseCases` entry/);
+    expect(body).toMatch(/EXCEPT when a reviewer risk \(ops-cost-review\) already states the same gap/);
+    expect(body).toMatch(/more specific label AND the same direction, keep that one instead and say so in `notes`/);
+  });
+  it("the compute-data worked example carries a Wiring: assumption in the documented form", () => {
+    const example = jsonBlocks(load("compute-data"))[0];
+    const asm = (JSON.parse(example).assumptions as string[]).filter((a) => a.startsWith("Wiring: "));
+    expect(asm.length).toBeGreaterThan(0);
+    for (const a of asm) expect(a).toMatch(/^Wiring: [a-z0-9-]+ -> .+ \(.+\)$/);
   });
 });
 

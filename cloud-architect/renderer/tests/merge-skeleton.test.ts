@@ -161,3 +161,39 @@ describe("skeleton group hints on knownNodes", () => {
     expect(r.code, r.out).toBe(0);
   });
 });
+
+describe("check-fragment node budget", () => {
+  async function checkCount(count: number) {
+    const nodes = Array.from({ length: count }, (_, i) => ({ ...node(`app-n${i}`), note: "n" }));
+    const p = w("big.json", frag({ nodes }));
+    let out = "";
+    vi.spyOn(console, "log").mockImplementation((...a: unknown[]) => void (out += a.join(" ") + "\n"));
+    vi.spyOn(console, "error").mockImplementation((...a: unknown[]) => void (out += a.join(" ") + "\n"));
+    const code = await main(["check-fragment", p, "--prefix", "app-", "--cache-dir", cache]);
+    return { code, out };
+  }
+
+  it("warns node-budget <count> (not an error) above 18 nodes", async () => {
+    const r = await checkCount(20);
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toMatch(/warning node-budget 20 /);
+  });
+
+  it("stays quiet at exactly 18 nodes", async () => {
+    const r = await checkCount(18);
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).not.toMatch(/node-budget/);
+  });
+});
+
+describe("Wiring: hints in assumptions", () => {
+  it("a fragment with a Wiring: assumption is valid, and the composer's edge between existing nodes merges", async () => {
+    const hinted = frag({
+      nodes: [node("app-api")],
+      assumptions: ["Wiring: app-api -> net-fw (inspected inbound traffic)"],
+    });
+    const wiring = frag({ edges: [{ id: "wire-e-fw-api", from: "net-fw", to: "app-api", label: "HTTPS 443 (inspected)" }] });
+    const r = await merge(skeleton, network, hinted, wiring);
+    expect(r.code, r.out).toBe(0);
+  });
+});

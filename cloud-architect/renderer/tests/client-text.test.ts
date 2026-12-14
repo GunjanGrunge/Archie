@@ -16,7 +16,7 @@ function diagram(over: Partial<Diagram> = {}): Diagram {
     nodes: [{ id: "a", label: "A", icon: "generic.server", note: "n" }],
     groups: [],
     edges: [],
-    assumptions: ["No official icon: Entra ID tenant", "Keep this one", "no official icon:   "],
+    assumptions: ["No official icon: Entra ID tenant", "Keep this one", "no official icon:   ", "approximate icon: Managed HSM shown with Dedicated HSM"],
     risks: [],
     openQuestions: [],
     securityNotes: [],
@@ -31,6 +31,13 @@ describe("displayAssumption", () => {
     expect(displayAssumption("no official icon: Entra ID tenant")).toBe("A neutral shape is used for Entra ID tenant because no official icon exists.");
     expect(displayAssumption("NO OFFICIAL ICON: Azure Bastion.")).toBe("A neutral shape is used for Azure Bastion because no official icon exists.");
     expect(displayAssumption("Keep this one")).toBe("Keep this one");
+    expect(displayAssumption("approximate icon: Managed HSM shown with Dedicated HSM")).toBe(
+      "Managed HSM is shown with a similar icon (Dedicated HSM) because no exact official icon exists.",
+    );
+    expect(displayAssumption("Approximate Icon: Entra External ID shown with External Identities.")).toBe(
+      "Entra External ID is shown with a similar icon (External Identities) because no exact official icon exists.",
+    );
+    expect(displayAssumption("approximate icon: nothing here")).toBe("approximate icon: nothing here");
     expect(displayAssumption("no official icon:")).toBe("no official icon:");
     expect(displayAssumption("We assume no official icon: here")).toBe("We assume no official icon: here");
   });
@@ -42,6 +49,9 @@ describe("bookkeeping text on the client pages", () => {
     const html = toHtml(d, SVG, { a: 1 });
     expect(html).toContain("<li>A neutral shape is used for Entra ID tenant because no official icon exists.</li>");
     expect(html).not.toContain("No official icon: Entra");
+    expect(html).toContain("<li>Managed HSM is shown with a similar icon (Dedicated HSM) because no exact official icon exists.</li>");
+    expect(html).not.toContain("approximate icon:");
+    expect(d.assumptions[3]).toBe("approximate icon: Managed HSM shown with Dedicated HSM");
     expect(d.assumptions[0]).toBe("No official icon: Entra ID tenant");
   });
 
@@ -55,6 +65,8 @@ describe("bookkeeping text on the client pages", () => {
       .join("\n");
     expect(xml).toContain("A neutral shape is used for Entra ID tenant because no official icon exists.");
     expect(xml).not.toContain("No official icon: Entra");
+    expect(xml).toContain("Managed HSM is shown with a similar icon (Dedicated HSM) because no exact official icon exists.");
+    expect(xml).not.toContain("approximate icon:");
   });
 });
 

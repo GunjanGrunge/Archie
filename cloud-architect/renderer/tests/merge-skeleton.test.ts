@@ -37,6 +37,7 @@ async function merge(skel: unknown | undefined, ...frags: unknown[]) {
   let out = "";
   vi.spyOn(console, "log").mockImplementation((...a: unknown[]) => void (out += a.join(" ") + "\n"));
   vi.spyOn(console, "error").mockImplementation((...a: unknown[]) => void (out += a.join(" ") + "\n"));
+  vi.spyOn(console, "warn").mockImplementation((...a: unknown[]) => void (out += a.join(" ") + "\n"));
   const target = join(dir, `${n++}-diagram.json`);
   const meta = w("meta.json", { title: "T", summary: "S", requirements: [], useCases: [] });
   const code = await main([
@@ -85,5 +86,68 @@ describe("merge --skeleton", () => {
   it("an unreadable skeleton is a usage error", async () => {
     const r = await merge({ nope: true }, network);
     expect(r.code).toBe(2);
+  });
+});
+
+describe("merge duplicate-edge-endpoints warning", () => {
+  const e = (id: string, from: string, to: string, label: string) => ({ id, from, to, label });
+  const a = frag({ nodes: [node("net-fw")], edges: [e("net-e-1", "net-fw", "app-api", "HTTPS 443")] });
+  const b = frag({ nodes: [node("app-api")], edges: [e("app-e-1", "net-fw", "app-api", "Inspected traffic")] });
+
+  it("warns on stderr, exits 0 and still writes the file", async () => {
+    const r = await merge(undefined, a, b);
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toMatch(/warning duplicate-edge-endpoints net-fw -> app-api: net-e-1, app-e-1/);
+    expect(existsSync(r.target)).toBe(true);
+  });
+
+  it("does not warn for opposite directions or unique pairs", async () => {
+    const c = frag({ edges: [e("app-e-2", "app-api", "net-fw", "Replies")] });
+    const r = await merge(undefined, a, frag({ nodes: [node("app-api")] }), c);
+    expect(r.code).toBe(0);
+    expect(r.out).not.toMatch(/duplicate-edge-endpoints/);
+  });
+});
+
+describe("skeleton group hints on knownNodes", () => {
+  const sk = (knownNodes: unknown[]) => ({ groups: [group("tenant", ["vnet-hub"]), group("vnet-hub", [])], knownNodes });
+  const fragmentFile = (children: string[]) =>
+    w("frag.json", frag({ nodes: [{ ...node("net-fw"), note: "n" }], groups: [group("tenant", ["vnet-hub"]), group("vnet-hub", children)] }));
+  async function check(skel: unknown, fragPath: string) {
+    let out = "";
+    vi.spyOn(console, "log").mockImplementation((...a: unknown[]) => void (out += a.join(" ") + "\n"));
+    vi.spyOn(console, "error").mockImplementation((...a: unknown[]) => void (out += a.join(" ") + "\n"));
+    const code = await main(["check-fragment", fragPath, "--skeleton", w("skeleton.json", skel), "--prefix", "net-", "--cache-dir", cache]);
+    return { code, out };
+  }
+
+  it("accepts a valid group hint and stays quiet when the node is a child of that group", async () => {
+    const r = await check(sk([{ id: "net-fw", label: "FW", group: "vnet-hub" }]), fragmentFile(["net-fw"]));
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).not.toMatch(/known-node-group-mismatch/);
+  });
+
+  it("warns known-node-group-mismatch (not an error) when the node is not listed in that group", async () => {
+    const r = await check(sk([{ id: "net-fw", label: "FW", group: "vnet-hub" }]), fragmentFile([]));
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toMatch(/warning known-node-group-mismatch net-fw /);
+  });
+
+  it("a hint that is not a skeleton group id is a skeleton format error (check-fragment and merge)", async () => {
+    const bad = sk([{ id: "net-fw", label: "FW", group: "vnet-nope" }]);
+    const r = await check(bad, fragmentFile(["net-fw"]));
+    expect(r.code).toBe(2);
+    expect(r.out).toMatch(/group "vnet-nope"/);
+    const m = await merge(bad, network);
+    expect(m.code).toBe(2);
+  });
+
+  it("a non-string group hint is a skeleton format error", async () => {
+    expect((await check(sk([{ id: "net-fw", group: 5 }]), fragmentFile(["net-fw"]))).code).toBe(2);
+  });
+
+  it("known nodes without a hint keep working", async () => {
+    const r = await check(sk([{ id: "net-fw", label: "FW" }, "app-other-owner"]), fragmentFile([]));
+    expect(r.code, r.out).toBe(0);
   });
 });

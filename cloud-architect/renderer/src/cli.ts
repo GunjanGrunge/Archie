@@ -643,6 +643,13 @@ async function merge(args: string[]): Promise<number> {
     }
   }
 
+  const byEnds = new Map<string, string[]>();
+  for (const e of result.diagram!.edges) {
+    const key = `${e.from} -> ${e.to}`;
+    byEnds.set(key, [...(byEnds.get(key) ?? []), e.id]);
+  }
+  for (const [ends, ids] of byEnds) if (ids.length > 1) console.warn(`warning duplicate-edge-endpoints ${ends}: ${ids.join(", ")}`);
+
   const out = resolve(outOption);
   mkdirSync(dirname(out), { recursive: true });
   const tmp = `${out}.tmp-${process.pid}`;
@@ -668,9 +675,11 @@ const KEBAB = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 interface SkeletonInfo {
   groups: Map<string, Record<string, unknown>>;
   knownNodes: Set<string>;
+  /** Optional `group` hint per known node (a skeleton group id). */
+  hints: Map<string, string>;
 }
 
-/** Reads a skeleton file: `{ "groups": [{id,label,provider,kind,children}], "knownNodes"?: [{id,label?}|string] }`. */
+/** Reads a skeleton file: `{ "groups": [{id,label,provider,kind,children}], "knownNodes"?: [{id,label?,group?}|string] }`. */
 function readSkeleton(path: string): SkeletonInfo | { error: string } {
   const input = readJson(path, "skeleton");
   if ("error" in input) return input;
@@ -679,14 +688,21 @@ function readSkeleton(path: string): SkeletonInfo | { error: string } {
   const groups = new Map<string, Record<string, unknown>>();
   for (const g of v.groups) if (isObject(g) && typeof g.id === "string") groups.set(g.id, g);
   const known = new Set<string>();
+  const hints = new Map<string, string>();
   if (v.knownNodes !== undefined) {
     if (!Array.isArray(v.knownNodes)) return { error: `The skeleton file "${path}": "knownNodes" must be an array.` };
     for (const k of v.knownNodes) {
       const id = typeof k === "string" ? k : isObject(k) && typeof k.id === "string" ? k.id : undefined;
       if (id) known.add(id);
+      if (id && isObject(k) && k.group !== undefined) {
+        if (typeof k.group !== "string" || !groups.has(k.group)) {
+          return { error: `The skeleton file "${path}": known node "${id}" has group ${JSON.stringify(k.group)}, which is not the id of a skeleton group.` };
+        }
+        hints.set(id, k.group);
+      }
     }
   }
-  return { groups, knownNodes: known };
+  return { groups, knownNodes: known, hints };
 }
 
 /** Every skeleton group, its nesting of other skeleton groups, and every known node must be in the merged diagram. */
@@ -840,6 +856,13 @@ async function checkFragment(args: string[]): Promise<number> {
     }
   }
   if (prefix !== undefined) {
+    for (const [k, hint] of skeleton?.hints ?? []) {
+      if (!k.startsWith(prefix) || !nodeIds.has(k)) continue;
+      const host = groups.find((g) => g.id === hint);
+      if (!host || !Array.isArray(host.children) || !host.children.includes(k)) {
+        add("warning", "known-node-group-mismatch", k, `The skeleton places "${k}" in group "${hint}", but your fragment does not list it as a child of that group (copy the group and add the node to its children)`);
+      }
+    }
     for (const k of skeleton?.knownNodes ?? []) {
       if (k.startsWith(prefix) && !nodeIds.has(k)) {
         add("error", "missing-known-node", k, `The skeleton promises node "${k}" (your prefix ${prefix}); create it with exactly this id, or with a note and an openQuestions entry if you cannot serve it`);
@@ -909,7 +932,78 @@ async function slugCommand(args: string[]): Promise<number> {
   return 0;
 }
 
+async function inspect(args: string[]): Promise<number> {
+  const { positional, options } = parseArgs(args, ["max-edges"]);
+  if (positional.length !== 1) throw new UsageError("expected exactly one diagram file");
+  let maxEdges = 200;
+  if (options.has("max-edges")) {
+    const raw = options.get("max-edges")!;
+    if (!/^\d+$/.test(raw)) throw new UsageError(`--max-edges must be a whole number, not "${raw}"`, true);
+    maxEdges = Number(raw);
+  }
+  const input = readJson(positional[0]);
+  if ("error" in input) {
+    console.error(input.error);
+    return EXIT_USAGE;
+  }
+  if (!isObject(input.value)) {
+    console.error(`The diagram file "${positional[0]}" must contain a JSON object.`);
+    return EXIT_USAGE;
+  }
+  const d = input.value;
+  const list = (k: string): Record<string, unknown>[] => (Array.isArray(d[k]) ? (d[k] as unknown[]).filter(isObject) : []);
+  const text = (v: unknown, fallback = "") => (typeof v === "string" ? v : fallback);
+  const nodes = list("nodes");
+  const groups = list("groups");
+  const edges = list("edges");
+  const nodeById = new Map(nodes.map((n) => [text(n.id), n]));
+  const groupById = new Map(groups.map((g) => [text(g.id), g]));
+  const childrenOf = (g: Record<string, unknown>): string[] => (Array.isArray(g.children) ? g.children.filter((c): c is string => typeof c === "string") : []);
+  const nested = new Set(groups.flatMap(childrenOf));
+  const nodeLine = (n: Record<string, unknown>) => `${text(n.id)}: ${text(n.label)} [${text(n.icon)}]`;
+
+  const lines: string[] = [text(d.title, "(no title)"), `${nodes.length} nodes, ${groups.length} groups, ${edges.length} edges`, "", "Groups:"];
+  const seen = new Set<string>();
+  const walk = (g: Record<string, unknown>, depth: number) => {
+    const pad = "  ".repeat(depth);
+    lines.push(`${pad}${text(g.kind)} ${text(g.id)} "${text(g.label)}" (${text(g.provider)})`);
+    seen.add(text(g.id));
+    for (const c of childrenOf(g)) {
+      const child = groupById.get(c);
+      if (child && !seen.has(c)) walk(child, depth + 1);
+      else if (nodeById.has(c)) lines.push(`${pad}  ${nodeLine(nodeById.get(c)!)}`);
+    }
+  };
+  for (const g of groups) if (!nested.has(text(g.id))) walk(g, 0);
+  for (const g of groups) if (!seen.has(text(g.id))) walk(g, 0); // groups in a cycle
+  if (!groups.length) lines.push("  (none)");
+
+  const placed = new Set(groups.flatMap(childrenOf));
+  const loose = nodes.filter((n) => !placed.has(text(n.id)));
+  lines.push("", "Ungrouped nodes:");
+  if (loose.length) for (const n of loose) lines.push(`  ${nodeLine(n)}`);
+  else lines.push("  (none)");
+
+  lines.push("", "Edges:");
+  for (const e of edges.slice(0, maxEdges)) lines.push(`  ${text(e.from)} -> ${text(e.to)} : ${text(e.label)} [${e.style === "dashed" ? "dashed" : "solid"}]`);
+  if (edges.length > maxEdges) lines.push(`  ... ${edges.length - maxEdges} more`);
+  if (!edges.length) lines.push("  (none)");
+
+  for (const key of LIST_KEYS) {
+    const items = Array.isArray(d[key]) ? (d[key] as unknown[]) : [];
+    lines.push("", `${key}: ${items.length}`);
+    for (const t of items.slice(0, 3)) lines.push(`  - ${typeof t === "string" ? t : JSON.stringify(t)}`);
+  }
+  console.log(lines.join("\n"));
+  return 0;
+}
+
 const commands: Record<string, Command> = {
+  inspect: {
+    summary: "Print a compact text summary of a diagram file (groups, nodes, edges, notes) without reading all of it",
+    usage: "inspect <diagram.json> [--max-edges <n>]",
+    run: inspect,
+  },
   slug: {
     summary: "Print the ASCII folder slug for a diagram title (used for diagrams/<slug>/)",
     usage: "slug --file <title.txt> | slug <title>",

@@ -28,6 +28,18 @@ describe("folderSlug (ASCII folder name for diagrams/<slug>/)", () => {
     expect(folderSlug("x".repeat(100))).toHaveLength(60);
   });
 
+  it("a long title is cut at the last whole word, a single long word is hard-cut", () => {
+    const s = folderSlug("Contoso retail bank customer onboarding and payments platform on AWS");
+    expect(s.length).toBeLessThanOrEqual(60);
+    expect(s).toBe("contoso-retail-bank-customer-onboarding-and-payments");
+    expect(s).not.toMatch(/-$/);
+    expect(folderSlug("x".repeat(100))).toBe("x".repeat(60));
+    // the last hyphen would leave fewer than 20 characters: hard cut
+    expect(folderSlug("abcdefghij " + "y".repeat(80))).toBe(("abcdefghij-" + "y".repeat(80)).slice(0, 60));
+    // the first 60 characters already end on a whole word (a hyphen follows)
+    expect(folderSlug("a".repeat(30) + " " + "b".repeat(29) + " cc")).toBe("a".repeat(30) + "-" + "b".repeat(29));
+  });
+
   it("never contains path characters, dots or non-ASCII, and is idempotent", () => {
     for (const t of ["a/b\\c", "ñandú café", "x.y", "--x--"]) {
       const s = folderSlug(t);

@@ -97,10 +97,16 @@ notes.forEach(function(li){
 `;
 
 /**
- * Assumptions that only record a missing vendor icon (`no official icon: <name>`) read as plain English on
+ * Assumptions that only record a missing vendor icon (`no official icon: <name>`, `approximate icon: <service> shown with <icon label>`) read as plain English on
  * the client-facing pages. diagram.json keeps the original text.
  */
 export function displayAssumption(text: string): string {
+  const a = text.match(/^\s*approximate icon\s*:\s*([\s\S]+?)\s+shown with\s+([\s\S]*?)\s*$/i);
+  if (a) {
+    const service = a[1].trim();
+    const icon = a[2].replace(/[.;]+$/, "").trim();
+    if (service && icon) return `${service} is shown with a similar icon (${icon}) because no exact official icon exists.`;
+  }
   const m = text.match(/^\s*no official icon\s*:\s*([\s\S]*?)\s*$/i);
   if (!m || !m[1]) return text;
   const name = m[1].replace(/[.;]+$/, "").trim();

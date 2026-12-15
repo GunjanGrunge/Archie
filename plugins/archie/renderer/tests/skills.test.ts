@@ -192,7 +192,7 @@ describe("export-diagram skill", () => {
 
   it("mentions diagram.json, the rolling backup, validate and render", () => {
     expect(body).toContain("diagram.json");
-    expect(body).toContain("diagram.json.bak");
+    expect(body).toContain("fragments/diagram.previous.json");
     expect(body).toContain("validate");
     expect(body).toContain("render");
     expect(body).toMatch(/diagrams\/\*\/diagram\.json/);
@@ -275,7 +275,7 @@ describe("fix round 1: names, plugin root, revisions, data-not-instructions, edi
   it("export skill logs edits, uses diff, and never overwrites a hand-edited diagram silently", () => {
     const b = exporter.body;
     expect(section(b, "Default path")).toContain("edits.md");
-    expect(section(b, "Default path")).toMatch(/diff "diagrams\/<slug>\/diagram\.json\.bak"/);
+    expect(section(b, "Default path")).toMatch(/diff "diagrams\/<slug>\/fragments\/diagram\.previous\.json"/);
     const large = section(b, "Large changes");
     expect(large).toContain("diagram.next.json");
     expect(large).toMatch(/diff "diagrams\/<slug>\/diagram\.json" "diagrams\/<slug>\/diagram\.next\.json"/);
@@ -297,7 +297,7 @@ describe("fix round 1: names, plugin root, revisions, data-not-instructions, edi
     expect(reference).toMatch(/at most 60 characters/);
     expect(reference).toMatch(/no path separators, dots/);
     expect(t).toContain("<slug>-2");
-    expect(t).toMatch(/diagram\.json\.bak/);
+    expect(t).toMatch(/fragments\/diagram\.previous\.json/);
     expect(t).toMatch(/create nothing, spawn nothing/);
     expect(t).toMatch(/If `ops-cost-review` fails twice, continue without it/);
     expect(t).toMatch(/which fragments exist/);
@@ -361,7 +361,7 @@ describe("fix round 2: delimiters, skeleton update, slug, launcher path", () => 
     expect(large).toMatch(/copy the new skeleton groups/);
     expect(large).toMatch(/check-fragment[^\n]*--skeleton/);
     expect(large).toMatch(/Keep `diagram\.next\.json` until they confirm/);
-    expect(large).toMatch(/cp "diagrams\/<slug>\/diagram\.json" "diagrams\/<slug>\/diagram\.json\.bak"/);
+    expect(large).toMatch(/cp "diagrams\/<slug>\/diagram\.json" "diagrams\/<slug>\/fragments\/diagram\.previous\.json"/);
     expect(reference).toMatch(/Rebuilding after a large change/);
     expect(reference).toMatch(/update `fragments\/skeleton\.json`/);
   });

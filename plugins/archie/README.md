@@ -76,7 +76,7 @@ The file name comes from the diagram title and keeps Unicode letters; the lead r
 
 ### Export other formats or make small edits: `export-diagram`
 
-Ask in plain words ("give me the deck", "export as JPEG", "rename the firewall", "remove the sandbox subscription"). The `export-diagram` skill re-renders `diagram.json` in the formats you name and applies small edits (up to about 10 components) directly to `diagram.json`, with a rolling backup `diagram.json.bak` and a log in `edits.md`. Larger changes (a new cloud, a DR region) go through the specialists again and produce `diagram.next.json` plus a `diff`, so hand edits are never overwritten silently.
+Ask in plain words ("give me the deck", "export as JPEG", "rename the firewall", "remove the sandbox subscription"). The `export-diagram` skill re-renders `diagram.json` in the formats you name and applies small edits (up to about 10 components) directly to `diagram.json`, with a rolling backup `fragments/diagram.previous.json` and a log in `edits.md`. Larger changes (a new cloud, a DR region) go through the specialists again and produce `diagram.next.json` plus a `diff`, so hand edits are never overwritten silently.
 
 The diagram format has no size, colour or emphasis fields; layout is automatic and cannot be edited.
 

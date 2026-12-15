@@ -28,13 +28,13 @@ Use this for every export and every small edit. No agents are involved.
 2. Read the printed output and report the file paths, plus any missing-icon or alias warning. If a PNG was written, ask the user to open it; do not claim it looks perfect. A first PowerPoint or HTML export should be opened once to check.
 
 **Small edit** ("rename X", "remove the firewall", "move shared services into the hub", "add a note"; up to about 10 components added, removed or moved):
-1. Copy `diagrams/<slug>/diagram.json` to `diagrams/<slug>/diagram.json.bak` (one rolling backup, overwrite it each time).
+1. Copy `diagrams/<slug>/diagram.json` to `diagrams/<slug>/fragments/diagram.previous.json` (one rolling backup, overwrite it each time).
 2. Make the change with the Edit tool on `diagram.json`; keep it valid JSON with the same shape: `nodes` (`id`, `label`, `icon`, optional `note`), `groups` (`id`, `label`, `provider`, `kind`, `children`, optional `note`), `edges` (`id`, `from`, `to`, optional `label`, optional `style` of `solid` or `dashed`) and the text lists. IDs are unique lowercase kebab-case. Every node sits in a group's `children` when it belongs to one; removing a component also removes its edges and its entry in `children`.
 3. Icons: use exact catalog IDs only. Look each up with `node "<launcher>" list-icons --provider <azure|aws|gcp|onprem|generic> --query '<one word>'` (single quotes; letters, digits, spaces and hyphens only, never quotes, `$`, backticks or backslashes) and copy the ID as printed. If none fits, use a `generic.*` shape and add an assumption `no official icon: <name>`.
 4. Add an assumption, risk or open question when the edit introduces one; update `summary` only if it is now wrong.
-5. Run `validate`; fix errors with Edit (if you cannot, restore from `diagram.json.bak` and say so). Then `render` the formats the user wants (the same ones as before when they did not say).
+5. Run `validate`; fix errors with Edit (if you cannot, restore from `fragments/diagram.previous.json` and say so). Then `render` the formats the user wants (the same ones as before when they did not say).
 6. Append one line to `diagrams/<slug>/edits.md` (create it with a `# Edits` heading if missing): the date, what was changed, for example `- 2026-12-11: removed net-firewall and its edges`.
-7. Show what changed: list the components added, removed and renamed (label, id), edges changed, and any validation warnings; `node "<launcher>" diff "diagrams/<slug>/diagram.json.bak" "diagrams/<slug>/diagram.json"` prints exactly that. Mention that `diagram.json.bak` holds the previous version.
+7. Show what changed: list the components added, removed and renamed (label, id), edges changed, and any validation warnings; `node "<launcher>" diff "diagrams/<slug>/fragments/diagram.previous.json" "diagrams/<slug>/diagram.json"` prints exactly that. Mention that `fragments/diagram.previous.json` holds the previous version.
 
 **Not expressible.** The diagram schema has no size, emphasis, colour or style fields beyond the fields above. For "make the firewall bigger" say what is not expressible, and offer what is: rename or relabel, move into another group, add a note, or render a view (`render ... --view net`, `sec` or `app`, only if the user agrees). Never invent fields.
 
@@ -49,5 +49,5 @@ A new cloud, a new subsystem, a new region (for example "add a DR region", which
 Never overwrite a hand-edited `diagram.json` silently. Pass `composer` the `SKELETON` path (it merges with `--skeleton`) and the `OUTPUT` path `<abs>/diagrams/<slug>/diagram.next.json` (and the matching META), then:
 4. Run `node "<launcher>" diff "diagrams/<slug>/diagram.json" "diagrams/<slug>/diagram.next.json"` and show the differences.
 5. Read `diagrams/<slug>/edits.md` and warn that earlier hand edits listed there may be missing from `diagram.next.json`.
-6. Ask the user. Keep `diagram.next.json` until they confirm. Only if they agree: `cp "diagrams/<slug>/diagram.json" "diagrams/<slug>/diagram.json.bak"`, then `cp "diagrams/<slug>/diagram.next.json" "diagrams/<slug>/diagram.json"`; if the user wants, re-apply the `edits.md` items as small edits (default path, each logged again). Leave `diagram.next.json` in place (never delete files with wildcards or recursively).
+6. Ask the user. Keep `diagram.next.json` until they confirm. Only if they agree: `cp "diagrams/<slug>/diagram.json" "diagrams/<slug>/fragments/diagram.previous.json"`, then `cp "diagrams/<slug>/diagram.next.json" "diagrams/<slug>/diagram.json"`; if the user wants, re-apply the `edits.md` items as small edits (default path, each logged again). Leave `diagram.next.json` in place (never delete files with wildcards or recursively).
 7. Then `validate`, `render`, and show what changed.

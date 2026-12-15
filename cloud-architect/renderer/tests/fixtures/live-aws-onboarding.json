@@ -1,0 +1,1071 @@
+{
+  "schemaVersion": 1,
+  "title": "Meridian Bank Digital Onboarding and Payments Platform on AWS",
+  "summary": "A secure AWS landing zone for a retail bank's digital onboarding and payments platform: customer and partner channels in front, PCI-DSS-isolated payment processing with real-time fraud scoring, an event backbone and EU data lake, and private connectivity to the on-premises core banking mainframe, with disaster recovery in a second EU region.",
+  "requirements": [
+    "Customer web and mobile apps for digital onboarding (KYC with identity document and selfie verification), account opening and payments; 2 million customers, peak 3,000 requests per second at month end.",
+    "A public API layer for open-banking partners: OAuth2, mutual TLS, rate limiting and a web application firewall.",
+    "Real-time card and transfer payment processing; the PCI-DSS scope is isolated from the rest of the platform; payment events are streamed to the fraud and ledger services.",
+    "Real-time fraud scoring with a machine-learning model (response in under 100 ms) and a case-management workflow for fraud analysts.",
+    "Integration with the existing on-premises core banking mainframe and card switch over private connectivity (hybrid); the mainframe stays on-premises.",
+    "An event streaming backbone for onboarding, payment and audit events; a data lake and analytics platform for regulatory reporting; all customer data stays in the EU.",
+    "Zero-trust security: workforce single sign-on with MFA, customer identity (CIAM), secrets and customer-managed keys, central SIEM and threat detection.",
+    "Multi-region resilience: primary region eu-west-1 (Ireland), disaster recovery in eu-central-1 (Frankfurt), RPO 15 minutes and RTO 1 hour for payments; API latency < 200 ms at the 95th percentile.",
+    "A landing zone that separates production, shared network, security tooling and log archive accounts; delivery through CI/CD with infrastructure as code."
+  ],
+  "useCases": [
+    "A new customer onboards from the mobile app and passes KYC identity verification.",
+    "A customer makes a card or transfer payment that is authorised against the on-premises core banking system.",
+    "A fraud analyst investigates a high-risk payment flagged by the real-time model.",
+    "An open-banking partner calls the public API to read account data with the customer's consent.",
+    "A compliance officer runs a regulatory report from the data lake.",
+    "The platform fails over to the disaster recovery region after a primary-region outage."
+  ],
+  "nodes": [
+    {
+      "id": "net-users",
+      "label": "Customers and partners",
+      "icon": "generic.user",
+      "note": "Retail customers using the web and mobile apps, and open-banking partners calling the public API."
+    },
+    {
+      "id": "net-internet",
+      "label": "Internet",
+      "icon": "generic.internet",
+      "note": "The public internet, where all customer and partner traffic enters and where outbound updates leave, always through controlled entry and exit points."
+    },
+    {
+      "id": "net-route53",
+      "label": "Amazon Route 53",
+      "icon": "aws.route-53",
+      "note": "Public DNS (the internet's address book) with health checks that point users to the disaster recovery region when the primary region fails."
+    },
+    {
+      "id": "net-cloudfront",
+      "label": "Amazon CloudFront",
+      "icon": "aws.cloudfront",
+      "note": "Global edge network that terminates customer TLS close to users, absorbs traffic peaks and keeps latency low for the 95th percentile target."
+    },
+    {
+      "id": "net-waf",
+      "label": "AWS WAF",
+      "icon": "aws.waf",
+      "note": "Web application firewall that blocks common attacks, bots and abusive request rates before they reach the apps and the partner API."
+    },
+    {
+      "id": "net-alb",
+      "label": "Application Load Balancer",
+      "icon": "aws.elastic-load-balancing-application-load-balancer",
+      "note": "Spreads web and mobile backend requests across servers in two availability zones (separate data centres) in the digital VPC."
+    },
+    {
+      "id": "net-transit-gateway",
+      "label": "Transit Gateway",
+      "icon": "aws.transit-gateway",
+      "note": "Central hub that connects the digital, payments, data, inspection and DR networks and the datacenter, so every route can be controlled in one place."
+    },
+    {
+      "id": "net-network-firewall",
+      "label": "AWS Network Firewall",
+      "icon": "aws.network-firewall",
+      "note": "Inspects traffic between networks, in particular the boundary of the PCI-DSS (card data) payments network, and filters outbound traffic."
+    },
+    {
+      "id": "net-nat-gateway",
+      "label": "NAT gateway",
+      "icon": "aws.vpc-nat-gateway",
+      "note": "Lets private workloads reach the internet for updates and external APIs without being reachable from it."
+    },
+    {
+      "id": "net-direct-connect",
+      "label": "AWS Direct Connect",
+      "icon": "aws.direct-connect",
+      "note": "Dedicated private line between the datacenter and AWS, used for payment authorisations against the mainframe and card switch with stable low latency."
+    },
+    {
+      "id": "net-dr-transit-gateway",
+      "label": "Transit Gateway (DR region)",
+      "icon": "aws.transit-gateway",
+      "note": "Hub of the Frankfurt disaster recovery network, peered with the Ireland hub so replication and failover traffic stay on the AWS backbone."
+    },
+    {
+      "id": "net-dr-alb",
+      "label": "Application Load Balancer (DR region)",
+      "icon": "aws.elastic-load-balancing-application-load-balancer",
+      "note": "Standby entry point in Frankfurt that Route 53 switches customers to after a primary-region outage, spreading requests across two availability zones."
+    },
+    {
+      "id": "net-dr-direct-connect",
+      "label": "AWS Direct Connect (DR region)",
+      "icon": "aws.direct-connect",
+      "note": "Private dedicated line from the datacenter to Frankfurt, so payments can still be authorised against the mainframe and card switch after failover."
+    },
+    {
+      "id": "net-onprem-firewall",
+      "label": "Datacenter firewall and router",
+      "icon": "onprem.firewall",
+      "note": "Ends the private line on the datacenter side and filters what may reach the core banking mainframe and the card switch."
+    },
+    {
+      "id": "sec-onprem-ad",
+      "label": "Active Directory (staff directory)",
+      "icon": "onprem.server",
+      "note": "The bank's existing staff directory in the datacenter; it stays the single source of employee identities that are synchronised to the cloud."
+    },
+    {
+      "id": "sec-identity-center",
+      "label": "IAM Identity Center",
+      "icon": "aws.iam-identity-center",
+      "note": "Single sign-on for staff with multi-factor authentication; staff receive temporary, role-based access to each AWS account instead of permanent passwords."
+    },
+    {
+      "id": "sec-organizations",
+      "label": "AWS Organizations and SCPs",
+      "icon": "aws.organizations",
+      "note": "Holds the account structure and applies service control policies, which are organisation-wide rules that cannot be overridden, such as allowing only EU regions."
+    },
+    {
+      "id": "sec-cognito",
+      "label": "Amazon Cognito (CIAM)",
+      "icon": "aws.cognito",
+      "note": "Customer identity service for sign-up, sign-in, multi-factor authentication and OAuth2 tokens for the mobile and web apps and open-banking partners."
+    },
+    {
+      "id": "sec-kms",
+      "label": "AWS KMS keys",
+      "icon": "aws.key-management-service",
+      "note": "Customer-managed encryption keys, one set per account and region, so payments data is encrypted with keys only the payments account controls."
+    },
+    {
+      "id": "sec-secrets-manager",
+      "label": "AWS Secrets Manager",
+      "icon": "aws.secrets-manager",
+      "note": "Stores database passwords, API credentials and certificates for the payment services and rotates them automatically."
+    },
+    {
+      "id": "sec-guardduty",
+      "label": "Amazon GuardDuty",
+      "icon": "aws.guardduty",
+      "note": "Watches account activity, network traffic and containers for signs of attack, and raises findings for the security team."
+    },
+    {
+      "id": "sec-config",
+      "label": "AWS Config",
+      "icon": "aws.config",
+      "note": "Continuously checks that resources follow the bank's rules (for example encrypted storage) and records every configuration change as evidence."
+    },
+    {
+      "id": "sec-security-hub",
+      "label": "AWS Security Hub",
+      "icon": "aws.security-hub",
+      "note": "Collects findings from all accounts and both regions in one place and scores them against standards such as PCI-DSS."
+    },
+    {
+      "id": "sec-cloudtrail",
+      "label": "AWS CloudTrail (organisation trail)",
+      "icon": "aws.cloudtrail",
+      "note": "Records every action taken in every account (who did what and when) and writes it to tamper-resistant storage in the log archive account."
+    },
+    {
+      "id": "sec-security-lake",
+      "label": "Amazon Security Lake",
+      "icon": "aws.security-lake",
+      "note": "Gathers security logs from all accounts in one standard format, kept in the EU, as the feed for the central SIEM (security monitoring and investigation tool)."
+    },
+    {
+      "id": "sec-siem",
+      "label": "Central SIEM (security monitoring and investigation)",
+      "icon": "generic.security",
+      "note": "The tool where security operations and fraud analysts search and correlate security logs and high-risk payment alerts, fed from Security Lake; SIEM stands for security information and event management."
+    },
+    {
+      "id": "app-api-gateway",
+      "label": "Amazon API Gateway",
+      "icon": "aws.api-gateway",
+      "note": "The single front door for the mobile app, web app and open-banking partners; it checks OAuth2 tokens, enforces mutual TLS and rate limits, and hands requests to the services behind it."
+    },
+    {
+      "id": "app-ecs-digital",
+      "label": "Onboarding services (ECS on Fargate)",
+      "icon": "aws.fargate",
+      "note": "Runs the onboarding, account-opening and open-banking API containers without anyone managing servers, scaling out for the month-end peak."
+    },
+    {
+      "id": "app-rekognition",
+      "label": "Amazon Rekognition",
+      "icon": "aws.rekognition",
+      "note": "A managed image-analysis service that compares the customer's selfie with the identity document photo during KYC (identity verification)."
+    },
+    {
+      "id": "app-dynamodb",
+      "label": "Onboarding data (DynamoDB)",
+      "icon": "aws.dynamodb",
+      "note": "A managed key-value database holding onboarding cases, consents and customer profiles, replicated to the disaster recovery region as a global table."
+    },
+    {
+      "id": "app-s3-kyc",
+      "label": "KYC documents (S3)",
+      "icon": "aws.simple-storage-service",
+      "note": "Object storage for identity document and selfie images, encrypted with customer-managed keys and replicated within the EU."
+    },
+    {
+      "id": "app-eks-payments",
+      "label": "EKS payments cluster",
+      "icon": "aws.elastic-kubernetes-service",
+      "note": "A managed Kubernetes service that runs the card and transfer payment containers inside the isolated PCI-DSS account."
+    },
+    {
+      "id": "app-aurora",
+      "label": "Payments ledger (Aurora)",
+      "icon": "aws.aurora",
+      "note": "A managed relational database that stores payment records and the ledger across several availability zones, with a Global Database copy in Frankfurt."
+    },
+    {
+      "id": "app-sagemaker",
+      "label": "Fraud scoring endpoint (SageMaker)",
+      "icon": "aws.sagemaker-ai",
+      "note": "Hosts the machine-learning model that scores each payment in real time so the answer comes back in under 100 ms."
+    },
+    {
+      "id": "app-step-functions",
+      "label": "Fraud case workflow (Step Functions)",
+      "icon": "aws.step-functions",
+      "note": "Orchestrates the steps of a fraud case, from a flagged payment through analyst review to the final decision."
+    },
+    {
+      "id": "app-msk",
+      "label": "Amazon MSK (Kafka)",
+      "icon": "aws.managed-streaming-for-apache-kafka",
+      "note": "The event streaming backbone: a managed Kafka service that carries onboarding, payment and audit events to the fraud, ledger and analytics consumers."
+    },
+    {
+      "id": "app-s3-lake",
+      "label": "Data lake (S3)",
+      "icon": "aws.simple-storage-service",
+      "note": "Central storage for all events and curated datasets used for regulatory reporting; all data stays in EU regions."
+    },
+    {
+      "id": "app-athena",
+      "label": "Athena regulatory reports",
+      "icon": "aws.athena",
+      "note": "Lets the compliance officer run SQL queries directly on the data lake without running a database server."
+    },
+    {
+      "id": "app-aurora-dr",
+      "label": "Aurora replica (DR)",
+      "icon": "aws.aurora",
+      "note": "The read-only Aurora copy in Frankfurt that is promoted to primary when the Ireland region fails; replication lag is normally within seconds."
+    },
+    {
+      "id": "app-mainframe",
+      "label": "Core banking mainframe and card switch",
+      "icon": "onprem.server",
+      "note": "The existing on-premises core banking system and card switch that authorise payments; it stays in the datacenter."
+    },
+    {
+      "id": "app-fraud-console",
+      "label": "Fraud analyst console (Amplify)",
+      "icon": "aws.amplify",
+      "note": "The web front end where fraud analysts open flagged payments, review the evidence and record a decision; it is hosted by AWS Amplify, a managed service for web front ends."
+    },
+    {
+      "id": "app-eks-payments-dr",
+      "label": "EKS payments cluster (DR standby)",
+      "icon": "aws.elastic-kubernetes-service",
+      "note": "A small standby copy of the payments cluster in Frankfurt that is scaled up when the Ireland region fails."
+    },
+    {
+      "id": "app-dynamodb-dr",
+      "label": "Onboarding data replica (DynamoDB DR)",
+      "icon": "aws.dynamodb",
+      "note": "The global-table replica of the onboarding data in Frankfurt, kept up to date so onboarding can continue after a failover."
+    },
+    {
+      "id": "app-codecommit",
+      "label": "Code repository (CodeCommit)",
+      "icon": "aws.codecommit",
+      "note": "Holds the application and infrastructure-as-code (infrastructure described in files) source, so every change is reviewed and versioned."
+    },
+    {
+      "id": "app-codepipeline",
+      "label": "CI/CD pipeline (CodePipeline)",
+      "icon": "aws.codepipeline",
+      "note": "Builds, tests and deploys the application and infrastructure code automatically to the production and disaster recovery accounts."
+    }
+  ],
+  "groups": [
+    {
+      "id": "org-root",
+      "label": "Meridian Bank AWS Organization",
+      "provider": "aws",
+      "kind": "organization",
+      "children": [
+        "acct-management",
+        "ou-security",
+        "ou-infra",
+        "ou-prod",
+        "ou-dr"
+      ]
+    },
+    {
+      "id": "acct-management",
+      "label": "Management account",
+      "provider": "aws",
+      "kind": "account",
+      "children": [
+        "sec-identity-center",
+        "sec-organizations",
+        "app-codecommit",
+        "app-codepipeline"
+      ]
+    },
+    {
+      "id": "ou-security",
+      "label": "Security OU",
+      "provider": "aws",
+      "kind": "ou",
+      "children": [
+        "acct-security",
+        "acct-logarchive"
+      ]
+    },
+    {
+      "id": "acct-security",
+      "label": "Security tooling account",
+      "provider": "aws",
+      "kind": "account",
+      "children": [
+        "sec-guardduty",
+        "sec-config",
+        "sec-security-hub",
+        "sec-security-lake",
+        "sec-siem"
+      ]
+    },
+    {
+      "id": "acct-logarchive",
+      "label": "Log archive account",
+      "provider": "aws",
+      "kind": "account",
+      "children": [
+        "sec-cloudtrail"
+      ]
+    },
+    {
+      "id": "ou-infra",
+      "label": "Infrastructure OU",
+      "provider": "aws",
+      "kind": "ou",
+      "children": [
+        "acct-network"
+      ]
+    },
+    {
+      "id": "acct-network",
+      "label": "Shared network account",
+      "provider": "aws",
+      "kind": "account",
+      "children": [
+        "vpc-inspection",
+        "net-transit-gateway",
+        "net-direct-connect"
+      ]
+    },
+    {
+      "id": "vpc-inspection",
+      "label": "Inspection and egress VPC 10.0.0.0/20",
+      "provider": "aws",
+      "kind": "vpc",
+      "children": [
+        "net-snet-firewall",
+        "net-snet-egress"
+      ]
+    },
+    {
+      "id": "net-snet-firewall",
+      "label": "Firewall subnets (2 AZs)",
+      "provider": "aws",
+      "kind": "subnet-private",
+      "children": [
+        "net-network-firewall"
+      ]
+    },
+    {
+      "id": "net-snet-egress",
+      "label": "Public egress subnets (2 AZs)",
+      "provider": "aws",
+      "kind": "subnet-public",
+      "children": [
+        "net-nat-gateway"
+      ]
+    },
+    {
+      "id": "ou-prod",
+      "label": "Production OU (eu-west-1)",
+      "provider": "aws",
+      "kind": "ou",
+      "children": [
+        "acct-digital",
+        "acct-payments",
+        "acct-data"
+      ]
+    },
+    {
+      "id": "acct-digital",
+      "label": "Digital channels account",
+      "provider": "aws",
+      "kind": "account",
+      "children": [
+        "vpc-digital",
+        "sec-cognito",
+        "app-api-gateway",
+        "app-rekognition",
+        "app-dynamodb",
+        "app-s3-kyc"
+      ]
+    },
+    {
+      "id": "vpc-digital",
+      "label": "Digital VPC 10.10.0.0/16",
+      "provider": "aws",
+      "kind": "vpc",
+      "children": [
+        "net-snet-digital-public",
+        "app-ecs-digital"
+      ]
+    },
+    {
+      "id": "net-snet-digital-public",
+      "label": "Public subnets (2 AZs)",
+      "provider": "aws",
+      "kind": "subnet-public",
+      "children": [
+        "net-alb"
+      ]
+    },
+    {
+      "id": "acct-payments",
+      "label": "Payments account (PCI-DSS scope)",
+      "provider": "aws",
+      "kind": "account",
+      "children": [
+        "vpc-payments",
+        "sec-kms",
+        "sec-secrets-manager",
+        "app-aurora",
+        "app-step-functions",
+        "app-fraud-console"
+      ]
+    },
+    {
+      "id": "vpc-payments",
+      "label": "Payments VPC 10.20.0.0/16",
+      "provider": "aws",
+      "kind": "vpc",
+      "children": [
+        "app-eks-payments",
+        "app-sagemaker"
+      ]
+    },
+    {
+      "id": "acct-data",
+      "label": "Data and analytics account",
+      "provider": "aws",
+      "kind": "account",
+      "children": [
+        "vpc-data",
+        "app-s3-lake",
+        "app-athena"
+      ]
+    },
+    {
+      "id": "vpc-data",
+      "label": "Data VPC 10.30.0.0/16",
+      "provider": "aws",
+      "kind": "vpc",
+      "children": [
+        "app-msk"
+      ]
+    },
+    {
+      "id": "ou-dr",
+      "label": "Disaster recovery OU (eu-central-1)",
+      "provider": "aws",
+      "kind": "ou",
+      "children": [
+        "acct-dr"
+      ]
+    },
+    {
+      "id": "acct-dr",
+      "label": "Disaster recovery account",
+      "provider": "aws",
+      "kind": "account",
+      "children": [
+        "vpc-dr",
+        "net-dr-transit-gateway",
+        "net-dr-direct-connect",
+        "app-dynamodb-dr"
+      ]
+    },
+    {
+      "id": "vpc-dr",
+      "label": "DR VPC 10.100.0.0/16",
+      "provider": "aws",
+      "kind": "vpc",
+      "children": [
+        "net-snet-dr-public",
+        "app-aurora-dr",
+        "app-eks-payments-dr"
+      ]
+    },
+    {
+      "id": "net-snet-dr-public",
+      "label": "DR public subnets (2 AZs)",
+      "provider": "aws",
+      "kind": "subnet-public",
+      "children": [
+        "net-dr-alb"
+      ]
+    },
+    {
+      "id": "onprem-dc",
+      "label": "Meridian datacenter (core banking, card switch)",
+      "provider": "onprem",
+      "kind": "datacenter",
+      "children": [
+        "net-onprem-firewall",
+        "sec-onprem-ad",
+        "app-mainframe"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "net-e-users-internet",
+      "from": "net-users",
+      "to": "net-internet",
+      "label": "Apps and partner API calls"
+    },
+    {
+      "id": "net-e-internet-route53",
+      "from": "net-internet",
+      "to": "net-route53",
+      "label": "DNS lookup",
+      "style": "dashed"
+    },
+    {
+      "id": "net-e-route53-cloudfront",
+      "from": "net-route53",
+      "to": "net-cloudfront",
+      "label": "Health-checked failover routing",
+      "style": "dashed"
+    },
+    {
+      "id": "net-e-internet-cloudfront",
+      "from": "net-internet",
+      "to": "net-cloudfront",
+      "label": "HTTPS 443"
+    },
+    {
+      "id": "net-e-cloudfront-waf",
+      "from": "net-cloudfront",
+      "to": "net-waf",
+      "label": "Request filtering and rate limits"
+    },
+    {
+      "id": "net-e-cloudfront-alb",
+      "from": "net-cloudfront",
+      "to": "net-alb",
+      "label": "HTTPS 443 to app origin"
+    },
+    {
+      "id": "net-e-cloudfront-apigw",
+      "from": "net-cloudfront",
+      "to": "app-api-gateway",
+      "label": "HTTPS 443 partner API"
+    },
+    {
+      "id": "net-e-alb-tgw",
+      "from": "net-alb",
+      "to": "net-transit-gateway",
+      "label": "Routed private traffic"
+    },
+    {
+      "id": "net-e-tgw-firewall",
+      "from": "net-transit-gateway",
+      "to": "net-network-firewall",
+      "label": "Traffic sent for inspection"
+    },
+    {
+      "id": "net-e-firewall-eks",
+      "from": "net-network-firewall",
+      "to": "app-eks-payments",
+      "label": "Inspected traffic into PCI scope"
+    },
+    {
+      "id": "net-e-firewall-nat",
+      "from": "net-network-firewall",
+      "to": "net-nat-gateway",
+      "label": "Allowed outbound traffic"
+    },
+    {
+      "id": "net-e-nat-internet",
+      "from": "net-nat-gateway",
+      "to": "net-internet",
+      "label": "Outbound HTTPS 443"
+    },
+    {
+      "id": "net-e-tgw-dx",
+      "from": "net-transit-gateway",
+      "to": "net-direct-connect",
+      "label": "Transit virtual interface"
+    },
+    {
+      "id": "net-e-dx-onpremfw",
+      "from": "net-direct-connect",
+      "to": "net-onprem-firewall",
+      "label": "Private dedicated link"
+    },
+    {
+      "id": "net-e-onpremfw-mainframe",
+      "from": "net-onprem-firewall",
+      "to": "app-mainframe",
+      "label": "Authorisation requests"
+    },
+    {
+      "id": "net-e-tgw-drtgw",
+      "from": "net-transit-gateway",
+      "to": "net-dr-transit-gateway",
+      "label": "Inter-region peering",
+      "style": "dashed"
+    },
+    {
+      "id": "net-e-route53-dralb",
+      "from": "net-route53",
+      "to": "net-dr-alb",
+      "label": "Failover record to DR region",
+      "style": "dashed"
+    },
+    {
+      "id": "net-e-dralb-drtgw",
+      "from": "net-dr-alb",
+      "to": "net-dr-transit-gateway",
+      "label": "Routed private traffic"
+    },
+    {
+      "id": "net-e-drtgw-drdx",
+      "from": "net-dr-transit-gateway",
+      "to": "net-dr-direct-connect",
+      "label": "Transit virtual interface"
+    },
+    {
+      "id": "net-e-drdx-onpremfw",
+      "from": "net-dr-direct-connect",
+      "to": "net-onprem-firewall",
+      "label": "Private dedicated link (DR)"
+    },
+    {
+      "id": "sec-e-users-cognito",
+      "from": "net-users",
+      "to": "sec-cognito",
+      "label": "Customer sign-in (OIDC, MFA)"
+    },
+    {
+      "id": "sec-e-api-cognito",
+      "from": "app-api-gateway",
+      "to": "sec-cognito",
+      "label": "Validates OAuth2 tokens",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-ad-idc",
+      "from": "sec-onprem-ad",
+      "to": "sec-identity-center",
+      "label": "Staff sync (SAML, SCIM)",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-idc-org",
+      "from": "sec-identity-center",
+      "to": "sec-organizations",
+      "label": "Assigns roles to accounts",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-eks-secrets",
+      "from": "app-eks-payments",
+      "to": "sec-secrets-manager",
+      "label": "Reads secrets",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-eks-kms",
+      "from": "app-eks-payments",
+      "to": "sec-kms",
+      "label": "Encrypt and decrypt",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-secrets-kms",
+      "from": "sec-secrets-manager",
+      "to": "sec-kms",
+      "label": "Encrypted with",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-guardduty-hub",
+      "from": "sec-guardduty",
+      "to": "sec-security-hub",
+      "label": "Sends findings"
+    },
+    {
+      "id": "sec-e-config-hub",
+      "from": "sec-config",
+      "to": "sec-security-hub",
+      "label": "Sends compliance findings"
+    },
+    {
+      "id": "sec-e-trail-lake",
+      "from": "sec-cloudtrail",
+      "to": "sec-security-lake",
+      "label": "Sends audit logs",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-hub-lake",
+      "from": "sec-security-hub",
+      "to": "sec-security-lake",
+      "label": "Sends findings",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-lake-siem",
+      "from": "sec-security-lake",
+      "to": "sec-siem",
+      "label": "Feeds security logs and alerts",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-gw-ecs",
+      "from": "app-api-gateway",
+      "to": "app-ecs-digital",
+      "label": "HTTPS 443 via private link"
+    },
+    {
+      "id": "app-e-ecs-rek",
+      "from": "app-ecs-digital",
+      "to": "app-rekognition",
+      "label": "Face match and liveness check"
+    },
+    {
+      "id": "app-e-ecs-s3kyc",
+      "from": "app-ecs-digital",
+      "to": "app-s3-kyc",
+      "label": "Stores KYC images (HTTPS)"
+    },
+    {
+      "id": "app-e-ecs-ddb",
+      "from": "app-ecs-digital",
+      "to": "app-dynamodb",
+      "label": "Onboarding cases and consents"
+    },
+    {
+      "id": "app-e-gw-eks",
+      "from": "app-api-gateway",
+      "to": "app-eks-payments",
+      "label": "Payment requests, HTTPS 443"
+    },
+    {
+      "id": "app-e-eks-sm",
+      "from": "app-eks-payments",
+      "to": "app-sagemaker",
+      "label": "Fraud score request under 100 ms"
+    },
+    {
+      "id": "app-e-eks-aurora",
+      "from": "app-eks-payments",
+      "to": "app-aurora",
+      "label": "SQL 5432 over private subnets"
+    },
+    {
+      "id": "app-e-eks-msk",
+      "from": "app-eks-payments",
+      "to": "app-msk",
+      "label": "Payment events (Kafka TLS 9094)"
+    },
+    {
+      "id": "app-e-eks-tgw",
+      "from": "app-eks-payments",
+      "to": "net-transit-gateway",
+      "label": "Authorisation calls towards on-premises"
+    },
+    {
+      "id": "app-e-tgw-mainframe",
+      "from": "net-transit-gateway",
+      "to": "app-mainframe",
+      "label": "Authorisation over Direct Connect"
+    },
+    {
+      "id": "app-e-msk-sfn",
+      "from": "app-msk",
+      "to": "app-step-functions",
+      "label": "High-risk payment events"
+    },
+    {
+      "id": "app-e-msk-lake",
+      "from": "app-msk",
+      "to": "app-s3-lake",
+      "label": "Event archive (MSK Connect)",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-lake-athena",
+      "from": "app-athena",
+      "to": "app-s3-lake",
+      "label": "SQL queries over S3"
+    },
+    {
+      "id": "app-e-aurora-dr",
+      "from": "app-aurora",
+      "to": "app-aurora-dr",
+      "label": "Aurora Global Database replication",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-eks-kms",
+      "from": "app-aurora",
+      "to": "sec-kms",
+      "label": "Encrypts data at rest",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-console-sfn",
+      "from": "app-fraud-console",
+      "to": "app-step-functions",
+      "label": "Case review and decisions, HTTPS 443"
+    },
+    {
+      "id": "app-e-ddb-dr",
+      "from": "app-dynamodb",
+      "to": "app-dynamodb-dr",
+      "label": "Global table replication",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-ekdr-aurora-dr",
+      "from": "app-eks-payments-dr",
+      "to": "app-aurora-dr",
+      "label": "SQL 5432 after promotion",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-repo-pipe",
+      "from": "app-codecommit",
+      "to": "app-codepipeline",
+      "label": "Source change starts the pipeline"
+    },
+    {
+      "id": "app-e-pipe-ecs",
+      "from": "app-codepipeline",
+      "to": "app-ecs-digital",
+      "label": "Deploys (IaC and images)",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-pipe-eks",
+      "from": "app-codepipeline",
+      "to": "app-eks-payments",
+      "label": "Deploys (IaC and images)",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-pipe-eksdr",
+      "from": "app-codepipeline",
+      "to": "app-eks-payments-dr",
+      "label": "Deploys (IaC and images)",
+      "style": "dashed"
+    },
+    {
+      "id": "wire-e-alb-ecs",
+      "from": "net-alb",
+      "to": "app-ecs-digital",
+      "label": "HTTPS 443, customer web and mobile backend"
+    },
+    {
+      "id": "wire-e-ecs-cognito",
+      "from": "app-ecs-digital",
+      "to": "sec-cognito",
+      "label": "Validates customer tokens",
+      "style": "dashed"
+    },
+    {
+      "id": "wire-e-ecs-eks",
+      "from": "app-ecs-digital",
+      "to": "app-eks-payments",
+      "label": "Payment requests, HTTPS 443"
+    },
+    {
+      "id": "wire-e-ecs-msk",
+      "from": "app-ecs-digital",
+      "to": "app-msk",
+      "label": "Onboarding events (Kafka TLS 9094)"
+    },
+    {
+      "id": "wire-e-sso-fraud-console",
+      "from": "sec-identity-center",
+      "to": "app-fraud-console",
+      "label": "Workforce sign-in (SSO, MFA)",
+      "style": "dashed"
+    },
+    {
+      "id": "wire-e-sso-athena",
+      "from": "sec-identity-center",
+      "to": "app-athena",
+      "label": "Workforce sign-in (SSO, MFA)",
+      "style": "dashed"
+    },
+    {
+      "id": "wire-e-s3-kyc-kms",
+      "from": "app-s3-kyc",
+      "to": "sec-kms",
+      "label": "Encrypts data at rest",
+      "style": "dashed"
+    },
+    {
+      "id": "wire-e-s3-lake-kms",
+      "from": "app-s3-lake",
+      "to": "sec-kms",
+      "label": "Encrypts data at rest",
+      "style": "dashed"
+    },
+    {
+      "id": "wire-e-dr-alb-eks",
+      "from": "net-dr-alb",
+      "to": "app-eks-payments-dr",
+      "label": "HTTPS 443 after failover"
+    },
+    {
+      "id": "wire-e-dr-eks-tgw",
+      "from": "app-eks-payments-dr",
+      "to": "net-dr-transit-gateway",
+      "label": "Authorisation calls towards on-premises"
+    }
+  ],
+  "assumptions": [
+    "Direct Connect with two connections at separate locations is the main link to the datacenter; an encrypted Site-to-Site VPN over the internet is the backup path, not drawn.",
+    "All traffic between VPCs, the datacenter and the internet is routed through the Transit Gateway and inspected by Network Firewall in the shared inspection VPC.",
+    "Ingress for web apps goes through CloudFront and AWS WAF to the load balancer; the partner API goes through CloudFront and WAF to API Gateway, which enforces OAuth2, mutual TLS and rate limits.",
+    "Address ranges are those of the skeleton (10.0.0.0/20, 10.10.0.0/16, 10.20.0.0/16, 10.30.0.0/16, 10.100.0.0/16); the VPCs are assumed not to overlap with the datacenter.",
+    "The Frankfurt hub is peered with the Ireland hub and is used only for replication and failover; it holds no active customer traffic in normal operation.",
+    "The DR region has one minimal ingress (a load balancer) and its own Direct Connect link to the datacenter; Route 53 health checks switch customers to it, and the DR link is idle until failover.",
+    "Customer traffic is served only from EU edge locations and regions, with CloudFront geographic restrictions as needed to keep customer data in the EU.",
+    "Staff identities stay in the on-premises Active Directory and are synchronised to IAM Identity Center; the multi-factor method is chosen with the bank's security team.",
+    "Customer identities (CIAM) live in Amazon Cognito user pools in eu-west-1, with partner access through OAuth2 client credentials and mutual TLS enforced at the API layer.",
+    "no official icon: Active Directory (shown with the neutral on-premises server shape).",
+    "no official icon: central SIEM",
+    "The SIEM product is not yet chosen, so it is drawn as one neutral component in the security tooling account that reads from Amazon Security Lake.",
+    "Customer-managed KMS keys are created per account and replicated to eu-central-1 as multi-region keys, so the disaster recovery region can decrypt replicated data.",
+    "Security Hub, GuardDuty and Config are administered from the security tooling account for the whole organisation, and the organisation trail writes to the log archive account.",
+    "Service control policies restrict all accounts to the eu-west-1 and eu-central-1 regions so customer data cannot leave the EU.",
+    "Services run on ECS on Fargate in the digital account and on EKS in the payments account, because the payments team is assumed to already operate Kubernetes and the digital team prefers no cluster management.",
+    "The fraud model is hosted on a SageMaker real-time endpoint inside the payments VPC so scoring stays within the PCI-DSS boundary.",
+    "Payment events are published to MSK and consumed by the fraud case workflow and the data lake; the ledger consumer is part of the payments service.",
+    "Aurora Global Database and a DynamoDB global table replicate to Frankfurt, which is expected to meet an RPO of 15 minutes; MSK and S3 in the DR account are rebuilt or replicated by the infrastructure pipeline, and the standby EKS cluster runs minimal capacity until failover.",
+    "The fraud analyst case-management front end is a web console hosted on Amplify that calls the Step Functions workflow, which holds the human approval step.",
+    "The mainframe is reached only through the Transit Gateway and Direct Connect, never over the internet.",
+    "no official icon: Core banking mainframe and card switch (shown with the neutral on-premises server shape)",
+    "The CI/CD pipeline and code repository sit in the management account because the skeleton has no dedicated tooling account.",
+    "To stay near the node budget, AWS Backup and CloudWatch are not drawn: backups use the native point-in-time recovery and snapshots of Aurora and DynamoDB, and workload monitoring is left to the security and operations design.",
+    "The review assumes the disaster recovery region is a warm standby (data replicated, a small compute copy running, the rest started or rebuilt by the deployment pipeline on failover), because the requirements give a recovery time of one hour.",
+    "The review assumes the central SIEM (the security monitoring and investigation tool) is a product the bank will choose and operate, because it is drawn as a neutral component fed by Amazon Security Lake.",
+    "Three components have no official icon (Active Directory, the central SIEM, the core banking mainframe and card switch), which is within the usual tolerance, so the diagram's precision is not judged to suffer.",
+    "The review assumes the Amplify fraud analyst console together with the Step Functions workflow is accepted as the fraud case-management workflow, unless the bank already runs a case-management product.",
+    "Customer web and mobile traffic reaches the onboarding containers through the load balancer; the partner API reaches them through API Gateway."
+  ],
+  "risks": [
+    "A single Direct Connect location would be a single point of failure for payment authorisation; the RTO of one hour depends on the redundant link design.",
+    "The Transit Gateway and the inspection VPC are on every path; a misconfigured route or firewall rule could stop all traffic.",
+    "The datacenter is not mirrored in Frankfurt: after a failover, payments depend on the DR Direct Connect link and the datacenter firewall accepting the Frankfurt address range.",
+    "The Network Firewall adds latency to every inspected hop, which counts against the 200 ms 95th percentile API target.",
+    "If the on-premises directory or the link to it is unavailable, staff sign-in may fail; break-glass administrator accounts with hardware MFA must exist and be tested.",
+    "A badly written service control policy could block the failover to the disaster recovery region or stop deployments; policies need staging and testing.",
+    "Keys deleted or disabled in error make encrypted payments data unreadable; deletion protection and a waiting period are needed on every key.",
+    "Log volume from payments traffic can grow quickly; if logs are not retained or filtered sensibly, cost rises and analysts drown in noise.",
+    "A PCI-DSS audit of the payments account may extend to any service that handles card data, so new services added there widen the audit scope.",
+    "The 100 ms fraud scoring and the mainframe authorisation share the payment latency budget; a slow mainframe response could breach the 200 ms API target.",
+    "Replication to Frankfurt is asynchronous, so a regional outage can lose the most recent seconds of payments, within the 15-minute RPO.",
+    "Failover of MSK and the payment cluster to the DR region needs rehearsal; an untested procedure can exceed the 1-hour RTO.",
+    "The mainframe stays a single on-premises dependency; if it or Direct Connect fails, card and transfer authorisation stops in either region.",
+    "The standby payments cluster in Frankfurt must be kept at the same version as Ireland by the pipeline, otherwise failover can fail.",
+    "Needs compute-data: the failover use case still cannot be followed end to end. Frankfurt holds the Aurora replica, the DynamoDB replica and a standby payments cluster, but no Amazon MSK (Kafka) for payment events, no fraud scoring endpoint (the model must answer in under 100 ms after failover too), no onboarding containers or API Gateway for the partner API, and no replicated S3 buckets for KYC documents and the data lake. The standby load balancer therefore has little to route to besides payments, and fraud checks or onboarding after failover are uncovered.",
+    "Needs identity-security: customer sign-in and encryption keys are not shown in Frankfurt. Amazon Cognito and the Secrets Manager secrets are described as living in eu-west-1 only, and the multi-region KMS keys are described but not drawn. If Ireland is lost, customers could not sign in and the standby payments cluster could not read its secrets, which would break the one-hour recovery target. Expected: a disaster recovery counterpart of Amazon Cognito and of the keys and secrets.",
+    "Needs compute-data: operations coverage is missing. No monitoring and alerting component (for example Amazon CloudWatch) and no backup service (for example AWS Backup) is drawn, so nothing shows how alarms and logs from the digital, payments and data accounts, Frankfurt and the datacenter reach one on-call view, or how the KYC bucket, the data lake and MSK are backed up and restored. The fragments leave this to a later design, so nobody owns it yet.",
+    "Needs network-topology: payment authorisation depends on one mainframe in one datacenter, reached through one Direct Connect link per region and one datacenter firewall. The backup Site-to-Site VPN and the second Direct Connect location are described but not drawn. If the datacenter side or the link fails, card and transfer payments stop in both regions, so the one-hour recovery target for payments cannot be met.",
+    "The PCI-DSS isolation may be wider than drawn: payment events flow through Amazon MSK in the data account into the S3 data lake, and API Gateway in the digital account forwards payment requests. If the events contain card data, the data and digital accounts fall into the audit scope. Masking or tokenising card data before it leaves the payments account would reduce this.",
+    "The Application Load Balancer in the digital VPC (and its Frankfurt twin) has no onboarding workload behind it: the Fargate containers are reached through API Gateway only, and the hosting of the customer web app is not drawn. Either web workloads are missing or the load balancer is unused. Needs compute-data: the web and mobile backend that the load balancer should front.",
+    "The direct edge from the Transit Gateway to the core banking mainframe sits beside the Direct Connect path through the datacenter firewall. It can mislead readers into thinking authorisation traffic bypasses the firewall; one path, through the firewall, should be shown.",
+    "The failover use case is not fully connected: the disaster recovery region has no event streaming, fraud scoring endpoint, customer sign-in or onboarding and partner API entry, so only the payments path can be followed there."
+  ],
+  "openQuestions": [
+    "Which address ranges does the datacenter use, so the AWS ranges do not overlap?",
+    "Does the datacenter get its own Direct Connect link to Frankfurt for disaster recovery, or will it route through the Ireland hub peering?",
+    "Does the open-banking partner API require mutual TLS directly at the edge (an NLB or API Gateway custom domain) or may CloudFront terminate TLS first?",
+    "How much bandwidth and which latency does the card switch need on the private link?",
+    "Which analyst-facing console or case-management tool will fraud analysts use to open a flagged payment (owned by the application team), and should it link to the SIEM?",
+    "Which SIEM product does the bank's security operations team use, and should it read from Security Lake or receive a direct feed?",
+    "Does the PCI-DSS assessor require hardware-backed keys (CloudHSM or KMS custom key store) for card data, or are standard KMS keys acceptable?",
+    "How long must audit logs be retained to meet banking regulation (for example seven years or more), and must they be immutable?",
+    "Which multi-factor methods are accepted for customers (SMS, app, biometrics) under strong customer authentication rules?",
+    "Which protocol and message format does the mainframe and card switch expose (for example ISO 8583 or MQ), and does a gateway layer already exist?",
+    "Is the mainframe reachable from the DR region over its own private link, or only from Ireland?",
+    "Should the ledger be a separate service with its own database, or part of the payments service?",
+    "Which third-party KYC provider, if any, must be used in place of Rekognition for document verification?",
+    "skeleton lacks a group for a shared CI/CD tooling account; should the pipeline run in a dedicated account instead of the management account?",
+    "Who runs the platform day to day (an in-house team or a managed service provider), and what are the on-call, incident and change-approval processes? The diagram cannot show them, and the answer decides how much monitoring and runbook tooling is needed.",
+    "Do the service control policies that limit all accounts to eu-west-1 and eu-central-1 exempt global services (for example edge, DNS, identity and web firewall configuration for CloudFront), which may need a region outside the EU to be managed? The cloud platform team should settle this so residency rules do not block deployment.",
+    "Which functions must be restored within the one-hour recovery time (only payments, or also onboarding, fraud case handling, the data lake and analytics), how often is the failover rehearsed, and who confirms that the datacenter firewall accepts the Frankfurt address range? Without this the disaster recovery design cannot be sized.",
+    "Which CI/CD and infrastructure-as-code tools does the bank already use, and should the pipeline run in a dedicated tooling account rather than the management account, where the structure currently places it?",
+    "Which SIEM and case-management tools do the security operations and fraud teams already use, and should the Amplify fraud console and Step Functions workflow replace or feed them?"
+  ],
+  "securityNotes": [
+    "Every flow between networks, from the internet and to the datacenter passes the Network Firewall, which keeps the PCI-DSS payments network isolated.",
+    "AWS WAF and CloudFront absorb application attacks and traffic floods before they reach the VPCs; AWS Shield Standard is included at the edge.",
+    "The datacenter link is private and dedicated; MACsec or an IPsec overlay can add encryption in transit.",
+    "Workloads sit in private subnets; only the load balancer and the NAT gateway are in public subnets.",
+    "Zero trust: nobody gets standing access. Staff sign in through IAM Identity Center with MFA, receive short-lived role sessions, and administrator rights are granted only when needed and logged.",
+    "Workloads use IAM roles (for EKS, role per service account), so no long-lived access keys exist; the payments account trusts only the payment services.",
+    "PCI-DSS isolation: payments keys and secrets sit in the payments account, with key policies that give the digital channels and data accounts no access to card data.",
+    "Customer data residency: service control policies deny any region outside eu-west-1 and eu-central-1, and KMS keys are never replicated outside the EU.",
+    "Audit: CloudTrail records every API action in every account to the log archive account, where the security team cannot change or delete it; Config records configuration changes as evidence for auditors.",
+    "Detection: GuardDuty findings and Config rule violations flow to Security Hub in the security account, and from there to Security Lake and the SIEM for investigation and fraud-analyst correlation.",
+    "Fraud investigation: high-risk payment flags are logged, collected in Security Lake and searched in the central SIEM; the analyst case-management console is owned by the application design, and analysts reach both through IAM Identity Center with MFA.",
+    "Open-banking partners: Cognito issues OAuth2 tokens and consent scopes, the API layer enforces mutual TLS and the web application firewall; consent records must be kept as evidence under PSD2 (the EU open-banking regulation).",
+    "Secrets are rotated automatically and encrypted with customer-managed keys; the mainframe link credentials are also held in Secrets Manager rather than in configuration files.",
+    "The payments database, the fraud endpoint and the payments cluster sit in the isolated PCI-DSS account and accept connections only from private addresses.",
+    "All data stores are encrypted at rest with customer-managed keys and replicate only to EU regions.",
+    "KYC images are kept in a private bucket with public access blocked and are readable only by the onboarding service.",
+    "Kafka clients authenticate with IAM and TLS; there is no public endpoint for the event backbone.",
+    "The fraud analyst console is reachable only by authenticated analysts through workforce single sign-on, and the pipeline deploys with a limited deployment role per account.",
+    "Amazon Security Lake and the central SIEM are fed from the security tooling and log archive accounts, but the datacenter's firewall and mainframe logs are not shown reaching them, and the digital, payments and data accounts show no GuardDuty, Config or flow-log sources of their own. The bank should confirm that on-premises logs are forwarded to the SIEM.",
+    "Open-banking partners need mutual TLS, but CloudFront terminates TLS in front of API Gateway. The design should confirm that partner certificates are still verified end to end, or the partner API should use a separate entry point."
+  ],
+  "costNotes": [
+    "Network Firewall, NAT gateways, Transit Gateway attachments and Direct Connect ports are billed per hour whether or not traffic flows.",
+    "Data processed by the Transit Gateway, Network Firewall and NAT gateway is billed per gigabyte, which grows with the month-end peaks.",
+    "A second Direct Connect location and the DR hub add fixed monthly cost for resilience.",
+    "GuardDuty is billed by the volume of events and traffic analysed, so payment traffic at month-end peaks drives cost.",
+    "Security Hub and Config are billed per check and per recorded configuration item, which grows with the number of accounts and resources.",
+    "KMS is billed per key per month plus per request, and Secrets Manager per secret per month plus per call; high request volume from payment services adds up.",
+    "CloudTrail data events, Security Lake storage and SIEM ingestion are billed per gigabyte of logs, so retention periods strongly influence cost.",
+    "Cognito is billed per monthly active customer, so the 2 million customer base is the main CIAM cost driver.",
+    "The Aurora cluster, the MSK brokers and the SageMaker endpoint are billed for reserved capacity around the clock, not only when used.",
+    "Fargate and API Gateway cost grows with traffic, so the month-end peak drives the variable bill.",
+    "The cross-region replication to Frankfurt adds data transfer and a second copy of the database storage; the standby cluster adds a small always-on cost.",
+    "The data lake grows continuously with event history; storage tiers and retention rules control its long-term cost.",
+    "The largest fixed costs are the always-on components: Network Firewall, Transit Gateway attachments (two regions), the NAT gateway, two Direct Connect ports, the Aurora cluster, the MSK brokers, the SageMaker endpoint and the standby payments cluster in Frankfurt. They are billed every hour regardless of traffic.",
+    "The largest variable costs are data processed by the Transit Gateway, Network Firewall and NAT gateway, which grows with the month-end peaks of 3,000 requests per second, plus Cognito per active customer for 2 million customers and API Gateway and Fargate usage.",
+    "Cross-region replication (Aurora, DynamoDB, and any S3 and backup copies added later) adds data transfer and a second copy of storage; a shorter recovery time pushes the design toward a more costly always-running DR region, and completing the DR region with MSK and a fraud endpoint would add to that.",
+    "Log volume across CloudTrail, GuardDuty, Security Lake and the SIEM is a recurring cost driver; retention tiers and filtering noisy logs would lower it, while a long regulatory retention period raises it."
+  ]
+}

@@ -124,6 +124,14 @@ function segmentHitsRect(a: P, b: P, r: Rect): boolean {
   return rectsOverlap({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) }, r);
 }
 
+function pointToSegment(p: P, a: P, b: P): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy;
+  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
 /**
  * Picks where each edge label goes: on one of its own segments, away from nodes, group titles, other labels,
  * other edges and its arrowhead, preferring long horizontal segments near the middle of the route.
@@ -147,6 +155,7 @@ export function placeEdgeLabels(
     ];
     c.forEach((p, i) => segs.push({ id: "", a: p, b: c[(i + 1) % 4] }));
   }
+  const edgeSegs = segs.filter((s) => s.id !== "");
   for (const e of edges) {
     // The label may be wrapped narrower when the line between two nodes is short, as long as no text is cut.
     const baseLines = wrapText(e.label, EDGE_FONT, EDGE_LABEL_MAX_W, 2);
@@ -173,24 +182,29 @@ export function placeEdgeLabels(
       const a = e.pts[i],
         b = e.pts[i + 1];
       const horizontal = a.y === b.y;
-      // Beside the line; and, when nothing near the line is free of nodes, clear of the neighbouring node boxes
-      // (above or below a horizontal line, left or right of a vertical one), which is the last resort.
-      const near = horizontal ? [0, -(h / 2 + 3), h / 2 + 3] : [0, -(w / 2 + 4), w / 2 + 4];
-      const far = horizontal
-        ? [-(40 + h / 2), 40 + h / 2, -(48 + h / 2), 76 + h / 2, 100 + h / 2]
-        : [-(NODE_W / 2 + 6 + w / 2), NODE_W / 2 + 6 + w / 2];
-      const beside = [...near, ...far];
+      // On the line, or right beside it (above or below a horizontal line, left or right of a vertical one): the
+      // label always lies on or within LABEL_MAX_GAP of its OWN polyline, so it can never name another edge.
+      // Overlapping an edge line or another label is accepted before the label is moved off its own edge.
+      const gapH = [h / 2 + 3, h / 2 + 8];
+      const gapV = [w / 2 + 4, w / 2 + 9];
+      const beside = horizontal ? [0, ...gapH.flatMap((g) => [-g, g])] : [0, ...gapV.flatMap((g) => [-g, g])];
       for (const t of LABEL_POSITIONS)
       for (const off of beside) {
         const on = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
         const c = horizontal ? { x: on.x, y: on.y + off } : { x: on.x + off, y: on.y };
         const box = { x: c.x - w / 2, y: c.y - h / 2, w, h };
         let score = 0;
+        // the label's centre must stay clearly nearer to its own line than to any other edge's line
+        const own = Math.min(...e.pts.slice(1).map((q, k) => pointToSegment(c, e.pts[k], q)));
+        let other = Infinity;
+        for (const sg of edgeSegs) if (sg.id !== e.id && sg.id !== "") other = Math.min(other, pointToSegment(c, sg.a, sg.b));
+        if (other < own - 4) score += 3000 + (own - other);
         // a node (icon and text, plus padding) hides what is drawn over it: the more of the label is covered, the worse
         for (const o of obstacles) if (rectsOverlap(box, o)) score += 1000 + overlapArea(box, o);
         // a label must not stick out of the drawing (it would be cut off)
         if (canvas && (box.x < 2 || box.y < 2 || box.x + box.w > canvas.width - 2 || box.y + box.h > canvas.height - 2)) score += 5000;
-        for (const o of softObstacles) if (rectsOverlap(box, o)) score += 400;
+        // a group title is covered text like a node or another label: avoid it before accepting an edge line
+        for (const o of softObstacles) if (rectsOverlap(box, o)) score += 1000;
         for (const o of placed.values()) if (rectsOverlap(box, { x: o.box.x - 4, y: o.box.y - 2, w: o.box.w + 8, h: o.box.h + 4 })) score += 1000;
         // a label crossed by another line, or sitting on a group border, reads as belonging to that line
         for (const sg of segs) if (sg.id !== e.id && segmentHitsRect(sg.a, sg.b, box)) score += sg.id === "" ? 400 : 250;
@@ -200,8 +214,7 @@ export function placeEdgeLabels(
         if (horizontal) score += Math.max(0, w + 28 - len) * 3;
         else score += 25 + Math.max(0, h + 28 - len) * 3;
         score += Math.abs(before + len * t - total / 2) * 0.05;
-        if (off !== 0) score += 120; // beside the line it is less clear which line it names
-        if (far.includes(off)) score += 150 + Math.abs(off) * 0.5; // away from its line: only when everything nearer is taken
+        if (off !== 0) score += 120 + (Math.abs(off) > (horizontal ? gapH[0] : gapV[0]) ? 30 : 0); // beside the line it is less clear which line it names
         score += (lines.length - baseLines.length) * 60; // a narrower, taller label only when it avoids a collision
         if (!best || score < best.score - 1e-9) best = { score, box, lines };
       }

@@ -192,10 +192,21 @@ export async function layoutDiagram(d: Diagram): Promise<Layout> {
     if (e.label && a[i] === e.from && b[i] === e.to) {
       const w = Math.min(textWidth(e.label, EDGE_LABEL_FONT), EDGE_LABEL_MAX_W) + 2 * EDGE_LABEL_CLEAR;
       labelGap.set(a[i - 1], Math.max(labelGap.get(a[i - 1]) ?? 0, w));
+      // In a packed container the two nodes sit in one row: the gap between them holds the label too.
+      rowGap.set(a[i - 1], Math.max(rowGap.get(a[i - 1]) ?? 0, Math.min(textWidth(e.label, EDGE_LABEL_FONT), EDGE_LABEL_MAX_W) + 16));
     }
     if (e.label && a[i] !== e.from && b[i] !== e.to && a[i + 1] === e.from && b[i + 1] === e.to) {
       const w = Math.min(textWidth(e.label, EDGE_LABEL_FONT), EDGE_LABEL_MAX_W) + 16;
       rowGap.set(a[i - 1], Math.max(rowGap.get(a[i - 1]) ?? 0, w));
+      // In a layered container the layers (the two sibling groups) must be as far apart.
+      labelGap.set(a[i - 1], Math.max(labelGap.get(a[i - 1]) ?? 0, w));
+    }
+    if (e.label && a[i] !== undefined && b[i] !== undefined && (a[i] === e.from) !== (b[i] === e.to)) {
+      // A node and a group (a load balancer in a subnet, an application directly in the VPC): the gap between
+      // the two boxes must hold the label (the line also crosses the group's padding).
+      const w = Math.min(textWidth(e.label, EDGE_LABEL_FONT), EDGE_LABEL_MAX_W) + 16 - GROUP_PAD;
+      rowGap.set(a[i - 1], Math.max(rowGap.get(a[i - 1]) ?? 0, w));
+      labelGap.set(a[i - 1], Math.max(labelGap.get(a[i - 1]) ?? 0, w));
     }
     const key = `${a[i]}\u0000${b[i]}`;
     if (placementKeys.has(key)) continue;

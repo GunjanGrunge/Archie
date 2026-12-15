@@ -1,0 +1,1146 @@
+{
+  "schemaVersion": 1,
+  "title": "Meridian Bank Digital Onboarding and Payments Platform on Azure",
+  "summary": "A secure Azure landing zone for a retail bank's digital onboarding and payments platform: customer and partner channels in front, PCI-DSS-isolated payment processing with real-time fraud scoring, an event backbone and EU data lake, and private connectivity to the on-premises core banking mainframe, with disaster recovery in a second EU region.",
+  "requirements": [
+    "Customer web and mobile apps for digital onboarding (KYC with identity document and selfie verification), account opening and payments; 2 million customers, peak 3,000 requests per second at month end.",
+    "A public API layer for open-banking partners: OAuth2, mutual TLS, rate limiting and a web application firewall.",
+    "Real-time card and transfer payment processing; the PCI-DSS scope is isolated from the rest of the platform; payment events are streamed to the fraud and ledger services.",
+    "Real-time fraud scoring with a machine-learning model (response in under 100 ms) and a case-management workflow for fraud analysts.",
+    "Integration with the existing on-premises core banking mainframe and card switch over private connectivity (hybrid); the mainframe stays on-premises.",
+    "An event streaming backbone for onboarding, payment and audit events; a data lake and analytics platform for regulatory reporting; all customer data stays in the EU.",
+    "Zero-trust security: workforce single sign-on with MFA, customer identity (CIAM), secrets and customer-managed keys, central SIEM and threat detection.",
+    "Multi-region resilience: primary region West Europe, disaster recovery in North Europe, RPO 15 minutes and RTO 1 hour for payments; API latency < 200 ms at the 95th percentile.",
+    "A landing zone that separates production, shared network, identity and security tooling; delivery through CI/CD with infrastructure as code."
+  ],
+  "useCases": [
+    "A new customer onboards from the mobile app and passes KYC identity verification.",
+    "A customer makes a card or transfer payment that is authorised against the on-premises core banking system.",
+    "A fraud analyst investigates a high-risk payment flagged by the real-time model.",
+    "An open-banking partner calls the public API to read account data with the customer's consent.",
+    "A compliance officer runs a regulatory report from the data lake.",
+    "The platform fails over to the disaster recovery region after a primary-region outage."
+  ],
+  "nodes": [
+    {
+      "id": "net-users",
+      "label": "Customers and partners",
+      "icon": "generic.user",
+      "note": "Retail customers using the web and mobile apps, and open-banking partners calling the public API."
+    },
+    {
+      "id": "net-internet",
+      "label": "Internet",
+      "icon": "generic.internet",
+      "note": "The public internet, which customers and partners use to reach the bank; it is entered only through Front Door."
+    },
+    {
+      "id": "net-front-door",
+      "label": "Azure Front Door",
+      "icon": "azure.front-door-and-cdn-profile",
+      "note": "The global public entry point (a worldwide edge load balancer) that terminates customer and partner traffic and routes it to the closest healthy region, which also gives automatic failover."
+    },
+    {
+      "id": "net-waf-policy",
+      "label": "WAF policy",
+      "icon": "azure.web-application-firewall-policies-waf",
+      "note": "Web application firewall rules attached to Front Door that block common web attacks and bad bots before they reach the API layer."
+    },
+    {
+      "id": "net-ddos-plan",
+      "label": "DDoS Protection plan",
+      "icon": "azure.ddos-protection-plan",
+      "note": "Protects the public addresses in the hub network against volumetric denial-of-service attacks, which matters at the month-end peak."
+    },
+    {
+      "id": "net-firewall",
+      "label": "Azure Firewall",
+      "icon": "azure.firewall",
+      "note": "The single checkpoint in the hub network (the central network all others connect through) that inspects and logs traffic between spokes, the datacenter and the internet."
+    },
+    {
+      "id": "net-expressroute",
+      "label": "ExpressRoute gateway",
+      "icon": "azure.virtual-network-gateway",
+      "note": "Ends the private ExpressRoute line to the datacenter so payment authorisations reach the mainframe without crossing the public internet."
+    },
+    {
+      "id": "net-bastion",
+      "label": "Azure Bastion",
+      "icon": "azure.bastion",
+      "note": "Gives administrators browser-based secure access to servers without exposing management ports to the internet."
+    },
+    {
+      "id": "net-dns-resolver",
+      "label": "DNS Private Resolver",
+      "icon": "azure.dns-private-resolver",
+      "note": "Resolves private service names for Azure and the datacenter in both directions so private endpoints work across the hybrid link."
+    },
+    {
+      "id": "net-private-endpoint",
+      "label": "Private endpoints (payments)",
+      "icon": "azure.private-endpoint",
+      "note": "Private addresses inside the payments network for platform services, so card data never travels over public endpoints."
+    },
+    {
+      "id": "net-dr-firewall",
+      "label": "Azure Firewall (DR)",
+      "icon": "azure.firewall",
+      "note": "A second firewall in North Europe that inspects traffic once the platform has failed over to the disaster recovery region."
+    },
+    {
+      "id": "net-dr-expressroute",
+      "label": "ExpressRoute gateway (DR)",
+      "icon": "azure.virtual-network-gateway",
+      "note": "Ends a second private ExpressRoute line from the datacenter to North Europe, so payment authorisations can still reach the mainframe after failover."
+    },
+    {
+      "id": "net-dr-private-endpoint",
+      "label": "Private endpoints (DR payments)",
+      "icon": "azure.private-endpoint",
+      "note": "Private addresses in the North Europe network where the replicated payment services are reached after failover, keeping card data off public endpoints."
+    },
+    {
+      "id": "net-onprem-firewall",
+      "label": "Datacenter firewall and router",
+      "icon": "onprem.firewall",
+      "note": "Ends the ExpressRoute line on the datacenter side and controls what Azure may reach on the mainframe and card switch."
+    },
+    {
+      "id": "sec-entra-id",
+      "label": "Microsoft Entra ID",
+      "icon": "generic.security",
+      "note": "The single sign-in directory for bank staff, administrators and partner applications, with multi-factor authentication required."
+    },
+    {
+      "id": "sec-conditional-access",
+      "label": "Conditional Access",
+      "icon": "azure.conditional-access",
+      "note": "Sign-in rules that decide, per attempt, whether to allow, ask for a second factor or block, based on user, device and location."
+    },
+    {
+      "id": "sec-pim",
+      "label": "Privileged Identity Management",
+      "icon": "azure.entra-privleged-identity-management",
+      "note": "Gives administrators powerful roles only for a short, approved and logged time window instead of permanently."
+    },
+    {
+      "id": "sec-external-id",
+      "label": "Entra External ID (customer identity)",
+      "icon": "azure.external-id",
+      "note": "Separate sign-in and sign-up service for the 2 million retail customers, kept apart from the staff directory, with MFA and social or passkey options."
+    },
+    {
+      "id": "sec-policy",
+      "label": "Azure Policy",
+      "icon": "azure.policy",
+      "note": "Guardrails applied from the top of the landing zone, for example allowing only EU regions and requiring encryption and diagnostic logs."
+    },
+    {
+      "id": "sec-defender",
+      "label": "Defender for Cloud",
+      "icon": "azure.defender-for-cloud",
+      "note": "Checks the configuration of all subscriptions against security benchmarks and detects attacks on workloads, with extra protection for the PCI-DSS subscription."
+    },
+    {
+      "id": "sec-sentinel",
+      "label": "Microsoft Sentinel",
+      "icon": "azure.sentinel",
+      "note": "The bank's central security monitoring (SIEM, a system that collects and correlates security events) where analysts see alerts and incidents."
+    },
+    {
+      "id": "sec-log-analytics",
+      "label": "Central Log Analytics workspace",
+      "icon": "azure.log-analytics-workspace",
+      "note": "The EU-hosted store for sign-in, activity, firewall and audit logs that Sentinel reads and that auditors can query."
+    },
+    {
+      "id": "sec-key-vault",
+      "label": "Key Vault",
+      "icon": "azure.key-vault",
+      "note": "Keeps secrets, certificates (including the partner mutual TLS certificates) and customer-managed encryption keys out of code, and logs every access."
+    },
+    {
+      "id": "sec-key-vault-dr",
+      "label": "Key Vault (disaster recovery copy)",
+      "icon": "azure.key-vault",
+      "note": "A copy of the keys and secrets in North Europe, so payment services can still decrypt data and read certificates after a failover."
+    },
+    {
+      "id": "sec-hsm",
+      "label": "Dedicated HSM (key protection)",
+      "icon": "azure.dedicated-hsm",
+      "note": "A tamper-resistant hardware device that holds the root keys for payment data, so the keys never leave it in readable form."
+    },
+    {
+      "id": "sec-managed-identity",
+      "label": "Managed identity (payments)",
+      "icon": "azure.managed-identity",
+      "note": "An account Azure creates for the payment workloads so they can reach Key Vault and other services without any stored password."
+    },
+    {
+      "id": "sec-onprem-ad",
+      "label": "On-premises Active Directory",
+      "icon": "onprem.server",
+      "note": "The bank's existing staff directory in the datacenter, which remains the source of staff accounts and is synchronised to the cloud."
+    },
+    {
+      "id": "app-apim",
+      "label": "API Management",
+      "icon": "azure.api-management-service",
+      "note": "The single front door for the open-banking partner API: it checks OAuth2 tokens and client certificates (mutual TLS), limits how often each partner may call, and forwards allowed calls to the backend."
+    },
+    {
+      "id": "app-aca-digital",
+      "label": "Container Apps (onboarding and accounts)",
+      "icon": "azure.container-apps-environment",
+      "note": "Runs the onboarding, KYC, account and customer API services as containers that scale out automatically for the month-end peak, without anyone managing servers."
+    },
+    {
+      "id": "app-case-mgmt",
+      "label": "Fraud case management app",
+      "icon": "azure.app-service",
+      "note": "A managed web app where fraud analysts review high-risk payments and record their decisions."
+    },
+    {
+      "id": "app-sql",
+      "label": "Azure SQL Database",
+      "icon": "azure.sql-database",
+      "note": "Stores customer profiles, onboarding status and account data in a managed relational database that the cloud patches and backs up."
+    },
+    {
+      "id": "app-kyc-storage",
+      "label": "KYC document storage",
+      "icon": "azure.storage-account",
+      "note": "Holds the identity document and selfie images uploaded during onboarding, encrypted with the bank's own keys."
+    },
+    {
+      "id": "app-aks-payments",
+      "label": "AKS payments cluster",
+      "icon": "azure.kubernetes-service",
+      "note": "A managed Kubernetes service that runs the payment processing and ledger containers inside the isolated PCI-DSS network."
+    },
+    {
+      "id": "app-cosmos",
+      "label": "Cosmos DB (payment state)",
+      "icon": "azure.cosmos-db",
+      "note": "A globally replicated database that keeps payment and ledger records with low delay and copies them to the disaster recovery region."
+    },
+    {
+      "id": "app-fraud-ml",
+      "label": "Fraud scoring endpoint",
+      "icon": "azure.machine-learning",
+      "note": "Hosts the machine-learning fraud model as an always-on online endpoint that returns a risk score for each payment in well under 100 ms."
+    },
+    {
+      "id": "app-event-hubs",
+      "label": "Event Hubs",
+      "icon": "azure.event-hub",
+      "note": "The event streaming backbone: carries onboarding, payment and audit events from the services to the fraud, ledger and analytics consumers."
+    },
+    {
+      "id": "app-datalake",
+      "label": "Data lake (ADLS Gen2)",
+      "icon": "azure.storage-account",
+      "note": "Stores all raw and curated events and customer data for analytics and regulatory reporting, kept in EU regions only."
+    },
+    {
+      "id": "app-synapse",
+      "label": "Synapse Analytics",
+      "icon": "azure.synapse-analytics",
+      "note": "Lets the compliance team run regulatory reports and queries over the data lake."
+    },
+    {
+      "id": "app-monitor",
+      "label": "Azure Monitor and App Insights",
+      "icon": "azure.monitor",
+      "note": "Collects metrics, traces and alerts for the workload so the team sees latency, failures and month-end load."
+    },
+    {
+      "id": "app-mainframe",
+      "label": "Core banking mainframe and card switch",
+      "icon": "onprem.server",
+      "note": "The existing on-premises system that holds account balances and authorises card payments; it stays in the datacenter."
+    },
+    {
+      "id": "app-kyc-verification",
+      "label": "KYC verification (Document Intelligence)",
+      "icon": "azure.form-recognizer",
+      "note": "Reads the uploaded identity document and checks it, and matches the selfie to the document photo, so a new customer can be approved without manual review."
+    },
+    {
+      "id": "app-consent",
+      "label": "Consent service and store",
+      "icon": "azure.container-apps-environment",
+      "note": "A small container service that records and checks each customer's consent before an open-banking partner may read account data; consents are kept in the SQL database."
+    },
+    {
+      "id": "app-devops-pipeline",
+      "label": "Azure DevOps pipelines",
+      "icon": "azure.devops",
+      "note": "Builds, tests and deploys the application and the infrastructure-as-code templates (infrastructure described in files) to production and disaster recovery, so every change is repeatable and reviewed."
+    },
+    {
+      "id": "app-dr-aks-payments",
+      "label": "AKS payments cluster (standby)",
+      "icon": "azure.kubernetes-service",
+      "note": "A scaled-down warm standby copy of the payments cluster in North Europe that is scaled up when the primary region fails."
+    },
+    {
+      "id": "app-dr-cosmos",
+      "label": "Cosmos DB replica (North Europe)",
+      "icon": "azure.cosmos-db",
+      "note": "The disaster recovery copy of the payment records, kept up to date by replication so no more than about 15 minutes of data is lost."
+    },
+    {
+      "id": "app-dr-event-hubs",
+      "label": "Event Hubs (standby)",
+      "icon": "azure.event-hub",
+      "note": "A standby event streaming namespace in North Europe paired with the primary one, so payment events keep flowing after failover."
+    },
+    {
+      "id": "app-dr-fraud-ml",
+      "label": "Fraud scoring endpoint (standby)",
+      "icon": "azure.machine-learning",
+      "note": "A standby copy of the fraud model endpoint in North Europe, so payments can still be scored after failover."
+    }
+  ],
+  "groups": [
+    {
+      "id": "tenant",
+      "label": "Meridian Bank Tenant Root Group",
+      "provider": "azure",
+      "kind": "management-group",
+      "children": [
+        "sub-connectivity",
+        "sub-identity-security",
+        "sub-digital",
+        "sub-payments",
+        "sub-data",
+        "sub-dr",
+        "sec-conditional-access",
+        "sec-pim",
+        "sec-external-id",
+        "sec-policy"
+      ]
+    },
+    {
+      "id": "sub-connectivity",
+      "label": "Connectivity subscription (West Europe)",
+      "provider": "azure",
+      "kind": "subscription",
+      "children": [
+        "vnet-hub"
+      ]
+    },
+    {
+      "id": "vnet-hub",
+      "label": "Hub VNet 10.0.0.0/16",
+      "provider": "azure",
+      "kind": "vnet",
+      "children": [
+        "net-snet-firewall",
+        "net-snet-gateway",
+        "net-snet-bastion",
+        "net-snet-dns"
+      ]
+    },
+    {
+      "id": "net-snet-firewall",
+      "label": "AzureFirewallSubnet",
+      "provider": "azure",
+      "kind": "subnet",
+      "children": [
+        "net-firewall"
+      ]
+    },
+    {
+      "id": "net-snet-gateway",
+      "label": "GatewaySubnet",
+      "provider": "azure",
+      "kind": "subnet",
+      "children": [
+        "net-expressroute"
+      ]
+    },
+    {
+      "id": "net-snet-bastion",
+      "label": "AzureBastionSubnet",
+      "provider": "azure",
+      "kind": "subnet",
+      "children": [
+        "net-bastion"
+      ]
+    },
+    {
+      "id": "net-snet-dns",
+      "label": "DNS resolver subnet",
+      "provider": "azure",
+      "kind": "subnet",
+      "children": [
+        "net-dns-resolver"
+      ]
+    },
+    {
+      "id": "sub-identity-security",
+      "label": "Identity and security subscription",
+      "provider": "azure",
+      "kind": "subscription",
+      "children": [
+        "sec-entra-id",
+        "sec-defender",
+        "sec-sentinel",
+        "sec-log-analytics",
+        "sec-key-vault",
+        "sec-hsm"
+      ]
+    },
+    {
+      "id": "sub-digital",
+      "label": "Digital channels subscription (production)",
+      "provider": "azure",
+      "kind": "subscription",
+      "children": [
+        "vnet-digital",
+        "app-apim",
+        "app-sql",
+        "app-kyc-storage",
+        "app-monitor",
+        "app-kyc-verification"
+      ]
+    },
+    {
+      "id": "vnet-digital",
+      "label": "Digital VNet 10.10.0.0/16",
+      "provider": "azure",
+      "kind": "vnet",
+      "children": [
+        "app-aca-digital",
+        "app-case-mgmt",
+        "app-consent"
+      ]
+    },
+    {
+      "id": "sub-payments",
+      "label": "Payments subscription (PCI-DSS scope)",
+      "provider": "azure",
+      "kind": "subscription",
+      "children": [
+        "vnet-payments",
+        "sec-managed-identity",
+        "app-cosmos",
+        "app-fraud-ml"
+      ]
+    },
+    {
+      "id": "vnet-payments",
+      "label": "Payments VNet 10.20.0.0/16",
+      "provider": "azure",
+      "kind": "vnet",
+      "children": [
+        "net-snet-private-endpoints",
+        "app-aks-payments"
+      ]
+    },
+    {
+      "id": "net-snet-private-endpoints",
+      "label": "Private endpoint subnet",
+      "provider": "azure",
+      "kind": "subnet",
+      "children": [
+        "net-private-endpoint"
+      ]
+    },
+    {
+      "id": "sub-data",
+      "label": "Data and analytics subscription",
+      "provider": "azure",
+      "kind": "subscription",
+      "children": [
+        "vnet-data",
+        "app-event-hubs",
+        "app-datalake",
+        "app-synapse"
+      ]
+    },
+    {
+      "id": "vnet-data",
+      "label": "Data VNet 10.30.0.0/16",
+      "provider": "azure",
+      "kind": "vnet",
+      "children": []
+    },
+    {
+      "id": "sub-dr",
+      "label": "Disaster recovery subscription (North Europe)",
+      "provider": "azure",
+      "kind": "subscription",
+      "children": [
+        "vnet-dr",
+        "sec-key-vault-dr",
+        "app-dr-cosmos",
+        "app-dr-event-hubs",
+        "app-dr-fraud-ml"
+      ]
+    },
+    {
+      "id": "vnet-dr",
+      "label": "DR VNet 10.100.0.0/16",
+      "provider": "azure",
+      "kind": "vnet",
+      "children": [
+        "net-snet-dr-firewall",
+        "net-snet-dr-gateway",
+        "net-snet-dr-private-endpoints",
+        "app-dr-aks-payments"
+      ]
+    },
+    {
+      "id": "net-snet-dr-firewall",
+      "label": "AzureFirewallSubnet (DR)",
+      "provider": "azure",
+      "kind": "subnet",
+      "children": [
+        "net-dr-firewall"
+      ]
+    },
+    {
+      "id": "net-snet-dr-gateway",
+      "label": "GatewaySubnet (DR)",
+      "provider": "azure",
+      "kind": "subnet",
+      "children": [
+        "net-dr-expressroute"
+      ]
+    },
+    {
+      "id": "net-snet-dr-private-endpoints",
+      "label": "DR private endpoint subnet",
+      "provider": "azure",
+      "kind": "subnet",
+      "children": [
+        "net-dr-private-endpoint"
+      ]
+    },
+    {
+      "id": "onprem-dc",
+      "label": "Meridian datacenter (core banking, card switch)",
+      "provider": "onprem",
+      "kind": "datacenter",
+      "children": [
+        "net-onprem-firewall",
+        "sec-onprem-ad",
+        "app-mainframe"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "net-e-users-internet",
+      "from": "net-users",
+      "to": "net-internet",
+      "label": "HTTPS 443"
+    },
+    {
+      "id": "net-e-internet-front-door",
+      "from": "net-internet",
+      "to": "net-front-door",
+      "label": "HTTPS 443, mutual TLS for partners"
+    },
+    {
+      "id": "net-e-front-door-waf",
+      "from": "net-front-door",
+      "to": "net-waf-policy",
+      "label": "WAF inspection"
+    },
+    {
+      "id": "net-e-front-door-apim",
+      "from": "net-front-door",
+      "to": "app-apim",
+      "label": "HTTPS 443 (Private Link)"
+    },
+    {
+      "id": "net-e-ddos-firewall",
+      "from": "net-ddos-plan",
+      "to": "net-firewall",
+      "label": "DDoS mitigation",
+      "style": "dashed"
+    },
+    {
+      "id": "net-e-expressroute-firewall",
+      "from": "net-expressroute",
+      "to": "net-firewall",
+      "label": "Inspected hybrid traffic"
+    },
+    {
+      "id": "net-e-firewall-aks-payments",
+      "from": "net-firewall",
+      "to": "app-aks-payments",
+      "label": "Inspected traffic"
+    },
+    {
+      "id": "net-e-firewall-private-endpoint",
+      "from": "net-firewall",
+      "to": "net-private-endpoint",
+      "label": "Private Link traffic"
+    },
+    {
+      "id": "net-e-firewall-dns",
+      "from": "net-firewall",
+      "to": "net-dns-resolver",
+      "label": "DNS 53",
+      "style": "dashed"
+    },
+    {
+      "id": "net-e-bastion-aks-payments",
+      "from": "net-bastion",
+      "to": "app-aks-payments",
+      "label": "Admin access over TLS 443",
+      "style": "dashed"
+    },
+    {
+      "id": "net-e-onprem-firewall-expressroute",
+      "from": "net-onprem-firewall",
+      "to": "net-expressroute",
+      "label": "ExpressRoute private peering"
+    },
+    {
+      "id": "net-e-onprem-firewall-mainframe",
+      "from": "net-onprem-firewall",
+      "to": "app-mainframe",
+      "label": "Filtered core banking traffic"
+    },
+    {
+      "id": "net-e-firewall-dr-firewall",
+      "from": "net-firewall",
+      "to": "net-dr-firewall",
+      "label": "Global VNet peering (replication, failover)",
+      "style": "dashed"
+    },
+    {
+      "id": "net-e-onprem-firewall-dr-expressroute",
+      "from": "net-onprem-firewall",
+      "to": "net-dr-expressroute",
+      "label": "ExpressRoute private peering (second circuit)"
+    },
+    {
+      "id": "net-e-dr-expressroute-dr-firewall",
+      "from": "net-dr-expressroute",
+      "to": "net-dr-firewall",
+      "label": "Inspected hybrid traffic"
+    },
+    {
+      "id": "net-e-dr-firewall-dr-private-endpoint",
+      "from": "net-dr-firewall",
+      "to": "net-dr-private-endpoint",
+      "label": "Private Link traffic"
+    },
+    {
+      "id": "sec-e-ad-entra",
+      "from": "sec-onprem-ad",
+      "to": "sec-entra-id",
+      "label": "Directory sync (Entra Connect)",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-entra-ca",
+      "from": "sec-entra-id",
+      "to": "sec-conditional-access",
+      "label": "Sign-in policy check"
+    },
+    {
+      "id": "sec-e-pim-entra",
+      "from": "sec-pim",
+      "to": "sec-entra-id",
+      "label": "Time-limited admin roles",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-users-ciam",
+      "from": "net-users",
+      "to": "sec-external-id",
+      "label": "Customer sign-in (OIDC, MFA)"
+    },
+    {
+      "id": "sec-e-apim-entra",
+      "from": "app-apim",
+      "to": "sec-entra-id",
+      "label": "Validates OAuth2 tokens"
+    },
+    {
+      "id": "sec-e-aks-mi",
+      "from": "app-aks-payments",
+      "to": "sec-managed-identity",
+      "label": "Uses workload identity",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-mi-vault",
+      "from": "sec-managed-identity",
+      "to": "sec-key-vault",
+      "label": "Reads secrets",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-vault-hsm",
+      "from": "sec-key-vault",
+      "to": "sec-hsm",
+      "label": "Root key protection",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-vault-dr",
+      "from": "sec-key-vault",
+      "to": "sec-key-vault-dr",
+      "label": "Replicates keys and secrets (backup and restore)",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-entra-logs",
+      "from": "sec-entra-id",
+      "to": "sec-log-analytics",
+      "label": "Sends sign-in logs",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-vault-logs",
+      "from": "sec-key-vault",
+      "to": "sec-log-analytics",
+      "label": "Sends audit logs",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-fw-logs",
+      "from": "net-firewall",
+      "to": "sec-log-analytics",
+      "label": "Sends firewall logs",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-events-logs",
+      "from": "app-event-hubs",
+      "to": "sec-log-analytics",
+      "label": "Streams audit events",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-defender-sentinel",
+      "from": "sec-defender",
+      "to": "sec-sentinel",
+      "label": "Sends security alerts"
+    },
+    {
+      "id": "sec-e-logs-sentinel",
+      "from": "sec-log-analytics",
+      "to": "sec-sentinel",
+      "label": "Log data for detection"
+    },
+    {
+      "id": "app-e-apim-aca",
+      "from": "app-apim",
+      "to": "app-aca-digital",
+      "label": "HTTPS 443, validated partner calls"
+    },
+    {
+      "id": "app-e-aca-sql",
+      "from": "app-aca-digital",
+      "to": "app-sql",
+      "label": "SQL 1433 over private endpoint"
+    },
+    {
+      "id": "app-e-aca-kyc",
+      "from": "app-aca-digital",
+      "to": "app-kyc-storage",
+      "label": "HTTPS 443 over private endpoint, KYC images"
+    },
+    {
+      "id": "app-e-aca-aks",
+      "from": "app-aca-digital",
+      "to": "app-aks-payments",
+      "label": "HTTPS 443, payment requests"
+    },
+    {
+      "id": "app-e-aks-cosmos",
+      "from": "app-aks-payments",
+      "to": "app-cosmos",
+      "label": "HTTPS 443 over private endpoint"
+    },
+    {
+      "id": "app-e-aks-fraud",
+      "from": "app-aks-payments",
+      "to": "app-fraud-ml",
+      "label": "HTTPS 443, score request under 100 ms"
+    },
+    {
+      "id": "app-e-aks-mainframe",
+      "from": "app-aks-payments",
+      "to": "app-mainframe",
+      "label": "Authorisation messages over ExpressRoute"
+    },
+    {
+      "id": "app-e-aks-eh",
+      "from": "app-aks-payments",
+      "to": "app-event-hubs",
+      "label": "Payment events"
+    },
+    {
+      "id": "app-e-aca-eh",
+      "from": "app-aca-digital",
+      "to": "app-event-hubs",
+      "label": "Onboarding and audit events"
+    },
+    {
+      "id": "app-e-eh-fraud",
+      "from": "app-event-hubs",
+      "to": "app-fraud-ml",
+      "label": "Payment events for scoring"
+    },
+    {
+      "id": "app-e-fraud-case",
+      "from": "app-fraud-ml",
+      "to": "app-case-mgmt",
+      "label": "High-risk payment alerts"
+    },
+    {
+      "id": "app-e-eh-lake",
+      "from": "app-event-hubs",
+      "to": "app-datalake",
+      "label": "Capture of all events"
+    },
+    {
+      "id": "app-e-lake-synapse",
+      "from": "app-datalake",
+      "to": "app-synapse",
+      "label": "Reporting queries"
+    },
+    {
+      "id": "app-e-aca-monitor",
+      "from": "app-aca-digital",
+      "to": "app-monitor",
+      "label": "Telemetry",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-aks-monitor",
+      "from": "app-aks-payments",
+      "to": "app-monitor",
+      "label": "Telemetry",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-aca-vault",
+      "from": "app-aca-digital",
+      "to": "sec-key-vault",
+      "label": "Reads secrets and keys",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-fd-aca",
+      "from": "net-front-door",
+      "to": "app-aca-digital",
+      "label": "HTTPS 443 after WAF, customer apps"
+    },
+    {
+      "id": "app-e-aca-kycv",
+      "from": "app-aca-digital",
+      "to": "app-kyc-verification",
+      "label": "HTTPS 443, identity document and selfie check"
+    },
+    {
+      "id": "app-e-kycv-kyc",
+      "from": "app-kyc-verification",
+      "to": "app-kyc-storage",
+      "label": "Reads uploaded images over private endpoint",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-apim-consent",
+      "from": "app-apim",
+      "to": "app-consent",
+      "label": "HTTPS 443, consent check for partner call"
+    },
+    {
+      "id": "app-e-aca-consent",
+      "from": "app-aca-digital",
+      "to": "app-consent",
+      "label": "HTTPS 443, customer grants or revokes consent"
+    },
+    {
+      "id": "app-e-consent-sql",
+      "from": "app-consent",
+      "to": "app-sql",
+      "label": "SQL 1433 over private endpoint, consent records"
+    },
+    {
+      "id": "app-e-cosmos-dr",
+      "from": "app-cosmos",
+      "to": "app-dr-cosmos",
+      "label": "Asynchronous geo-replication"
+    },
+    {
+      "id": "app-e-eh-dr",
+      "from": "app-event-hubs",
+      "to": "app-dr-event-hubs",
+      "label": "Geo-replication of the event stream"
+    },
+    {
+      "id": "app-e-aks-dr",
+      "from": "app-aks-payments",
+      "to": "app-dr-aks-payments",
+      "label": "Container images and configuration copied",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-fraud-dr",
+      "from": "app-fraud-ml",
+      "to": "app-dr-fraud-ml",
+      "label": "Model copied to standby endpoint",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-drcosmos-draks",
+      "from": "app-dr-aks-payments",
+      "to": "app-dr-cosmos",
+      "label": "HTTPS 443 over private endpoint"
+    },
+    {
+      "id": "app-e-pipe-aca",
+      "from": "app-devops-pipeline",
+      "to": "app-aca-digital",
+      "label": "Deploys",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-pipe-aks",
+      "from": "app-devops-pipeline",
+      "to": "app-aks-payments",
+      "label": "Deploys",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-pipe-draks",
+      "from": "app-devops-pipeline",
+      "to": "app-dr-aks-payments",
+      "label": "Deploys",
+      "style": "dashed"
+    },
+    {
+      "id": "wire-e-aca-external-id",
+      "from": "app-aca-digital",
+      "to": "sec-external-id",
+      "label": "Validates customer tokens (OIDC)",
+      "style": "dashed"
+    },
+    {
+      "id": "wire-e-case-entra",
+      "from": "app-case-mgmt",
+      "to": "sec-entra-id",
+      "label": "Analyst sign-in (SSO, MFA)",
+      "style": "dashed"
+    },
+    {
+      "id": "wire-e-synapse-entra",
+      "from": "app-synapse",
+      "to": "sec-entra-id",
+      "label": "Compliance officer sign-in (SSO, MFA)",
+      "style": "dashed"
+    },
+    {
+      "id": "wire-e-case-cosmos",
+      "from": "app-case-mgmt",
+      "to": "app-cosmos",
+      "label": "Reads flagged payment details"
+    },
+    {
+      "id": "wire-e-apim-vault",
+      "from": "app-apim",
+      "to": "sec-key-vault",
+      "label": "Reads partner TLS certificates",
+      "style": "dashed"
+    },
+    {
+      "id": "wire-e-kyc-vault",
+      "from": "app-kyc-storage",
+      "to": "sec-key-vault",
+      "label": "Customer-managed key",
+      "style": "dashed"
+    },
+    {
+      "id": "wire-e-lake-vault",
+      "from": "app-datalake",
+      "to": "sec-key-vault",
+      "label": "Customer-managed key",
+      "style": "dashed"
+    },
+    {
+      "id": "wire-e-monitor-logs",
+      "from": "app-monitor",
+      "to": "sec-log-analytics",
+      "label": "Forwards workload logs",
+      "style": "dashed"
+    },
+    {
+      "id": "wire-e-fd-dr-firewall",
+      "from": "net-front-door",
+      "to": "net-dr-firewall",
+      "label": "HTTPS 443 (failover origin)",
+      "style": "dashed"
+    },
+    {
+      "id": "wire-e-dr-firewall-aks",
+      "from": "net-dr-firewall",
+      "to": "app-dr-aks-payments",
+      "label": "Inspected traffic"
+    },
+    {
+      "id": "wire-e-dr-aks-eventhubs",
+      "from": "app-dr-aks-payments",
+      "to": "app-dr-event-hubs",
+      "label": "Payment events"
+    },
+    {
+      "id": "wire-e-dr-aks-fraud",
+      "from": "app-dr-aks-payments",
+      "to": "app-dr-fraud-ml",
+      "label": "HTTPS 443, score request under 100 ms"
+    },
+    {
+      "id": "wire-e-dr-aks-mainframe",
+      "from": "app-dr-aks-payments",
+      "to": "app-mainframe",
+      "label": "Authorisation messages over second ExpressRoute (after failover)"
+    },
+    {
+      "id": "wire-e-dr-aks-vault",
+      "from": "app-dr-aks-payments",
+      "to": "sec-key-vault-dr",
+      "label": "Reads secrets and keys",
+      "style": "dashed"
+    },
+    {
+      "id": "wire-e-dr-firewall-logs",
+      "from": "net-dr-firewall",
+      "to": "sec-log-analytics",
+      "label": "Sends firewall logs",
+      "style": "dashed"
+    }
+  ],
+  "assumptions": [
+    "Hub-and-spoke: one hub VNet in West Europe (10.0.0.0/16) with spokes for digital channels, payments, data and the North Europe disaster recovery region, using the ranges given in the skeleton.",
+    "ExpressRoute (private line to the datacenter) is used instead of VPN because payment authorisation needs steady low latency; a site-to-site VPN is kept only as a backup.",
+    "Azure Front Door with a WAF policy is the single public entry for customers and partners; mutual TLS for partners is enforced at the API layer behind it.",
+    "The PCI-DSS payments network is reachable only through the hub firewall and private endpoints, never directly from the internet or from other spokes.",
+    "The DR region has its own hub-style firewall, ExpressRoute gateway and private endpoint subnet, and is joined to the hub by global VNet peering; the second ExpressRoute circuit is the line the DR gateway ends and is not drawn as its own node.",
+    "no official icon: Datacenter firewall and router (shown with the neutral on-premises firewall shape)",
+    "no official icon: Microsoft Entra ID (shown with a neutral security shape, because the catalog has no icon for the directory service itself).",
+    "no official icon: Azure Managed HSM (shown with the Dedicated HSM icon, the closest hardware key-protection service in the catalog; Managed HSM is the likely choice for customer-managed keys).",
+    "no official icon: Microsoft Entra External ID for customers is shown with the External Id icon; the older Azure AD B2C service is not used for new work.",
+    "Staff accounts originate in the on-premises Active Directory and are synchronised to Entra ID; the bank runs one Entra tenant for staff and a separate external customer tenant for the 2 million customers.",
+    "Key Vault and the HSM sit in the identity and security subscription, so the security team controls the keys; the payments workloads reach them through private endpoints.",
+    "Customer-managed keys protect storage, databases and the data lake; separate keys are used for the PCI-DSS scope.",
+    "The North Europe key vault is filled by scheduled key backup and restore (or Managed HSM multi-region replication if chosen); whether the hardware module also needs a DR copy is left to the HSM open question.",
+    "All security logs go to one Log Analytics workspace in West Europe, with data kept in the EU and a second copy or export in North Europe for disaster recovery.",
+    "Customer web and mobile back ends and the KYC verification logic run as containers on Container Apps; the identity-document check itself is assumed to use an external or bank-chosen verification service.",
+    "The fraud model is trained offline and deployed as an online endpoint; the exact scoring runtime must be tuned to meet the 100 ms target.",
+    "Azure SQL Database uses a zone-redundant tier with geo-replication to North Europe, and Cosmos DB is replicated to North Europe, to meet RPO 15 minutes and RTO 1 hour.",
+    "The disaster recovery region is a warm standby that holds replicated data and redeployable infrastructure as code, not a full second copy of every component.",
+    "The data lake and Synapse use EU regions only, with geo-redundant storage paired within the EU.",
+    "no official icon: Fraud scoring endpoint (shown with the generic Azure Machine Learning icon)",
+    "no official icon: Data lake (shown with the Storage Account icon, since Data Lake Storage Gen2 is a storage account feature)",
+    "Selfie matching in the KYC step uses the Azure Face service behind the same verification component; the node shows the Document Intelligence icon only.",
+    "Consent records are stored in the existing Azure SQL Database rather than a separate database, to keep the diagram small.",
+    "The disaster recovery components are warm standby: the cluster runs scaled down and is scaled up on failover.",
+    "The CI/CD pipeline runs from the Azure DevOps service and is not placed in a subscription because the skeleton has no tooling group.",
+    "The review assumes North Europe is meant to be a warm standby (replicated data plus scaled-down copies of the key services), as the compute-data specialist states, and that the 1-hour recovery target for payments applies to the whole payment path, not only to the databases.",
+    "Six components are marked 'no official icon' (Datacenter firewall and router, Microsoft Entra ID, Azure Managed HSM, Entra External ID, Fraud scoring endpoint, Data lake). That is more than three, so parts of the diagram use close-but-not-exact shapes and the reader should rely on the labels rather than the icons for those.",
+    "The review assumes the team that runs the platform day to day is the bank's own, because the requirements do not say whether a managed service provider is involved.",
+    "The review assumes Azure Front Door and API Management are used in tiers that support the WAF, mutual TLS and private connection features the design relies on; the tiers are not stated.",
+    "The review assumes the Azure SQL Database geo-replica to North Europe that the design describes in words will be added as its own component if it is to appear in the diagram.",
+    "Fraud analysts and compliance officers sign in to the case-management app and to Synapse through the workforce Entra ID with MFA.",
+    "Front Door uses the disaster recovery firewall as a failover origin when the primary region is down; the standby payments cluster then serves payments."
+  ],
+  "risks": [
+    "A single ExpressRoute circuit and gateway is a single point of failure for payment authorisation against the mainframe until a second circuit in a different location is added.",
+    "A single firewall in the hub sees all spoke and hybrid traffic and can become a throughput bottleneck at the 3,000 requests per second month-end peak if not sized and zone-redundant.",
+    "Latency between North Europe and the datacenter after failover may exceed the 200 ms API target unless the datacenter is also reachable from North Europe.",
+    "If the emergency administrator accounts are not set up, excluded from Conditional Access and tested, a faulty sign-in rule could lock out every administrator.",
+    "If Key Vault or the HSM is unreachable during a failover, payment services in North Europe cannot decrypt data, so keys must be replicated to the DR region and tested.",
+    "A central log workspace holding cardholder-related events could widen the PCI-DSS scope if the logs contain card data; logs must be masked.",
+    "Peak month-end load on sign-in and token validation could add latency to the 200 ms API target if token validation is not cached at the gateway.",
+    "A primary-region outage stops payments until the failover to North Europe completes; asynchronous replication can lose up to the last 15 minutes of data.",
+    "Scoring under 100 ms depends on the model size and on the network hop to the payments cluster; a slow model would delay every card payment.",
+    "The on-premises mainframe is a single dependency for authorisation; if the ExpressRoute link or the mainframe is down, card and transfer payments cannot be authorised.",
+    "The month-end peak of 3,000 requests per second may exceed untuned autoscaling limits, which would raise the 95th percentile latency above 200 ms.",
+    "Standby payments cluster and fraud endpoint need scale-up time during failover; if that takes longer than the 1 hour recovery target, payments stay down.",
+    "Needs compute-data: the disaster recovery region now holds the payments cluster, Cosmos DB, Event Hubs and the fraud endpoint, but no API Management, Container Apps, Azure SQL Database replica or KYC image storage. Onboarding, accounts, consent and the partner API therefore cannot run after a failover, and the use case 'the platform fails over to the disaster recovery region' is only met for payments. Warm or scaled-down copies of these services, including the SQL replica, would close the gap.",
+    "Needs compute-data: no backup or point-in-time restore service (for example Azure Backup) appears for Azure SQL Database, Cosmos DB, the KYC image storage or the data lake. Replication to North Europe protects against losing a region but copies a deletion or corruption too, so recovery from a mistake or attack within the 15-minute and 1-hour targets is not covered.",
+    "Needs identity-security: the central Log Analytics workspace and Microsoft Sentinel exist only in West Europe, and nothing shows security logs flowing from the datacenter (mainframe, card switch, datacenter firewall) or from the North Europe region. A West Europe outage would blind the security team exactly when failover is under way, and a failing authorisation link in the datacenter could go unnoticed. A second workspace or log copy in North Europe and a datacenter log feed would reduce this.",
+    "Needs compute-data: the KYC use case is only partly served. The verification node shows Document Intelligence (document reading), while the selfie-to-photo match is said to use the Azure Face service, which has no component of its own; the design also states the document check may be an external vendor. The face matching component should be shown, and where it processes images matters because all customer data must stay in the EU.",
+    "Payment events flow through Event Hubs and the data lake in the data subscription, outside the isolated PCI-DSS payments subscription, and audit events also reach the central log workspace. If those events contain card data, the PCI-DSS scope is larger than the diagram suggests; tokenised or masked events would keep it small.",
+    "The 200 ms 95th-percentile API target has a long path: Front Door, API Management, Container Apps, the payments cluster, the fraud model (under 100 ms) and the mainframe over ExpressRoute. The mainframe response time is not stated, and after failover the distance from North Europe to the datacenter adds delay, so the target may be missed in the worst case.",
+    "Needs network-topology: each region has a single ExpressRoute gateway and circuit, and one firewall, which are single points of failure for payment authorisation against the mainframe. The design says a site-to-site VPN is kept as a backup, but no VPN gateway appears in the diagram. A zone-redundant firewall and gateway plus a drawn backup path would reduce this.",
+    "The standby payments cluster and fraud endpoint have to scale up during failover, and the pipeline that redeploys them (Azure DevOps) is not placed in any subscription or region. If scale-up or the pipeline takes longer than expected, the 1-hour recovery target for payments is missed; a rehearsed failover run would show the real time.",
+    "The use case \"A new customer onboards from the mobile app and passes KYC identity verification\" is not fully connected: the diagram has no face matching (selfie to document photo) component.",
+    "The use case \"The platform fails over to the disaster recovery region after a primary-region outage\" is only connected for payments: the diagram has no API Management, Container Apps, SQL replica or KYC storage in the disaster recovery region.",
+    "The requirement that payment events are streamed to the ledger service is not fully connected: the diagram has no ledger service node, so the event backbone feeds only fraud scoring, the data lake and audit."
+  ],
+  "openQuestions": [
+    "Which address ranges does the datacenter already use, so the Azure ranges do not overlap?",
+    "Is a second ExpressRoute circuit to the North Europe region available from the datacenter provider for failover?",
+    "Which ExpressRoute provider and bandwidth does the bank already contract?",
+    "Which supervisors and regulations apply beyond PCI-DSS (for example DORA, PSD2 strong customer authentication, GDPR) so the policies and log retention can be chosen to match?",
+    "Do open-banking partners authenticate through the bank's Entra tenant or through a dedicated partner identity provider with consent management?",
+    "Is a dedicated or managed hardware security module required by the card schemes or the regulator, or is Key Vault Premium sufficient?",
+    "Which SIEM retention period is required for audit logs, and should logs be immutable?",
+    "Who operates the 24/7 security monitoring: an internal security operations team or a managed service provider?",
+    "Which identity verification vendor or service is used for the identity document and selfie checks, and does it process images inside the EU?",
+    "Is the mainframe able to serve authorisations from the disaster recovery region, and over which second private link?",
+    "How long must payment, audit and onboarding events be kept in the data lake for regulatory reporting?",
+    "Should the fraud model run inside the PCI-DSS payments subscription, or can it be placed in the data subscription with the model trained there?",
+    "skeleton lacks a group for the CI/CD tooling subscription; should delivery tooling sit in its own subscription?",
+    "Who runs the platform around the clock (an internal operations team or a managed service provider), and who decides to declare a disaster and start the failover to North Europe? The 1-hour recovery target needs a named decision-maker and a rehearsed procedure.",
+    "How often must the failover be tested, and may the test use real payment traffic or only a copy? This sets the cost and effort of keeping the standby region ready.",
+    "What response time can the mainframe guarantee for payment authorisation, and can it serve requests from North Europe after a failover over the second ExpressRoute circuit? The 200 ms target cannot be judged without this.",
+    "Which service performs the identity document and selfie verification, and does it process images inside the EU?",
+    "Which CI/CD tool and code repository does the bank already use, should delivery tooling sit in its own subscription, and must the pipeline agents run inside the private network?",
+    "Which retention period and immutability are required for audit events and security logs, and how long must events stay in the data lake for regulatory reporting?"
+  ],
+  "securityNotes": [
+    "All traffic between spokes, the datacenter and the internet passes the hub firewall, where it is inspected and logged.",
+    "Public traffic enters only through Front Door with WAF and DDoS protection; platform services are reached through private endpoints, which keeps card data off public networks.",
+    "Administrators use Bastion instead of open management ports, and the payments network is isolated from the other spokes to limit PCI-DSS scope.",
+    "Zero trust: every sign-in is checked by Conditional Access for user, device health and location, and every administrator needs multi-factor authentication; no standing administrator rights, access is time-limited through Privileged Identity Management.",
+    "Staff and customers use separate identity systems, so a compromise of a customer account cannot reach staff resources; customers use MFA with passkeys or one-time codes to meet PSD2 strong customer authentication.",
+    "Open-banking partners are authenticated with OAuth2 tokens and mutual TLS certificates held in Key Vault; the consent of the customer is checked before account data is returned.",
+    "Workloads use managed identities and workload identity, so no password or key is stored in code or settings; Key Vault access is logged and alerts are raised on unusual reads.",
+    "Encryption keys are customer-managed and held in Key Vault backed by hardware, with rotation and a separate key set for the PCI-DSS payments scope; keys stay in EU regions.",
+    "Azure Policy at the root group enforces EU-only regions (data residency), encryption, diagnostic logging and private endpoints for all subscriptions, and denies public access to data stores.",
+    "Defender for Cloud and Sentinel provide threat detection across all subscriptions; PCI-DSS requirements for logging and monitoring (audit trail of access to cardholder data) are met by the central workspace, with retention set by the compliance team.",
+    "Separation of duties: the identity and security subscription is administered by the security team only, the payments subscription is isolated, and delivery pipelines deploy with federated identities instead of stored credentials.",
+    "SQL, storage and Cosmos DB accept connections only through private endpoints, so none of them has an address on the public internet.",
+    "KYC images and data lake content are encrypted at rest with customer-managed keys held in Key Vault.",
+    "The payments cluster, payment database and fraud endpoint sit in the separate PCI-DSS subscription, and only the payment services may call them.",
+    "Partner calls are authenticated with OAuth2 and mutual TLS at API Management before they reach any backend service.",
+    "Consent is checked on every partner call so account data is never returned without the customer's recorded permission.",
+    "The pipeline should deploy with a managed identity and no stored secrets, and production deployments should need approval.",
+    "The Key Vault node note says Azure Managed HSM is the likely choice for customer-managed keys, but the diagram draws the Dedicated HSM icon with a Dedicated HSM label; these are different services, so label and icon should be aligned once the card schemes or regulator confirm which one is required. The North Europe Key Vault copy has no hardware key protection counterpart shown.",
+    "Event Hubs and the data lake are not placed behind the same isolation as the payments cluster and no edge shows how they are secured; the architect should confirm they use private endpoints and managed identities like the other data stores."
+  ],
+  "costNotes": [
+    "Azure Firewall, the gateways, Bastion and the DDoS Protection plan are billed for every hour they run whether or not traffic flows, and are the largest fixed network costs.",
+    "A second firewall and a second ExpressRoute circuit for the DR region add steady cost even while the region is idle.",
+    "Front Door and the firewall also bill by the amount of data processed, which grows with the month-end peak.",
+    "Advanced sign-in protection (Conditional Access, Privileged Identity Management) is licensed per staff user, so headcount drives that cost.",
+    "Customer identity is typically billed per monthly active user, so growth beyond 2 million customers raises the cost.",
+    "Sentinel and Log Analytics are billed by the volume of logs ingested and retained, so the number of sources and the retention period are the main drivers.",
+    "Defender for Cloud is billed per protected resource, and hardware key protection is billed per device or per key operation.",
+    "The payments cluster, the fraud endpoint and the SQL database are billed for reserved capacity while they exist, even when idle; they are the main running costs.",
+    "Cosmos DB cost grows with reserved throughput and with every extra region it is replicated to.",
+    "Event Hubs, the data lake and Synapse costs grow with the volume of events stored and the queries run for reporting.",
+    "The standby cluster, replica and fraud endpoint are billed while they exist even when no failover happens; this is the price of the 1 hour recovery target.",
+    "The largest fixed costs are the always-on components billed by the hour: two Azure Firewalls, two ExpressRoute gateways and circuits, Bastion, the DDoS Protection plan, the hardware key protection and the always-on fraud scoring endpoint, now also in standby form. A fully warm North Europe copy of the payments stack would roughly double the payments running cost, while the scaled-down standby lowers it at the price of a slower recovery.",
+    "Data moving between West Europe and North Europe (Cosmos DB and Event Hubs replication, database replication, log copies) and data leaving Azure over ExpressRoute is billed per gigabyte, so heavy replication or chatty traffic with the mainframe raises the bill.",
+    "Log volume is a hidden driver: firewall, sign-in, Key Vault, Event Hubs audit events and application telemetry all land in Log Analytics and Sentinel, which bill by ingestion and retention. Long retention for audit logs will grow this cost steadily.",
+    "Month-end peaks drive scale-out of Container Apps, the payments cluster, Cosmos DB throughput and Front Door data, so cost swings with the peak; budgets and alerts per subscription with cost tags would show which part is growing. No cost tracking component appears in the diagram."
+  ]
+}

@@ -5,15 +5,17 @@ import { fileURLToPath } from "node:url";
 import { buildCatalog, defaultAliasesPath, type IconCatalog } from "./icons/catalog.js";
 import { defaultCacheDir, ensureIconPacks, IconSetupError, IconSourcesError, installedProviders, installPackFromZip, loadSources, type CloudName } from "./icons/fetch.js";
 import { diffDiagrams } from "./diff.js";
+import { duplicateNodeIconLabels } from "./duplicates.js";
 import { folderSlug } from "./slug.js";
 import { layoutDiagram } from "./layout.js";
+import type { Diagram } from "./schema.js";
 import { filterDiagramByView, isViewName, VIEWS, type ViewName } from "./view.js";
 import { renderSvg } from "./svg.js";
 import { missingPackHint, validateDiagram, type Issue } from "./validate.js";
 import { toPng } from "./export/png.js";
 import { toJpeg } from "./export/jpeg.js";
 import { toHtml } from "./export/html.js";
-import { toPptx } from "./export/pptx.js";
+import { toPptx, type PptxView } from "./export/pptx.js";
 
 /** Exit codes: 0 success, 1 invalid diagram or unexpected error, 2 usage or unreadable input, 3 icon setup failed. */
 const EXIT_INVALID = 1;
@@ -332,7 +334,7 @@ async function render(args: string[]): Promise<number> {
     if (f === "png") files.push([f, await toPng(plain!.svg)]);
     else if (f === "jpeg") files.push([f, await toJpeg(plain!.svg)]);
     else if (f === "html") files.push([f, toHtml(d, numbered!.svg, layout.numbering)]);
-    else files.push([f, await toPptx(d, await toPng(numbered!.svg), layout.numbering)]);
+    else files.push([f, await toPptx(d, await toPng(numbered!.svg), layout.numbering, { views: await deckViews(d, catalog, views !== undefined) })]);
   }
 
   mkdirSync(outDir, { recursive: true });
@@ -355,6 +357,26 @@ const PROVIDERS = ["azure", "aws", "gcp", "onprem", "generic"] as const;
 type ProviderName = (typeof PROVIDERS)[number];
 
 /** Makes sure the icon packs are installed (first run downloads them) and loads the catalog. */
+/** Diagrams with more nodes than this get a slide per non-empty view in the deck. */
+const VIEW_SLIDES_MIN_NODES = 30;
+const VIEW_SLIDES_MIN_VIEW_NODES = 3;
+
+/**
+ * Extra deck pictures for a large diagram: one per view (net, sec, app) that has at least 3 nodes. None for a
+ * small diagram, for a render that already is a single view, or when no node id carries the specialist prefixes.
+ */
+async function deckViews(d: Diagram, catalog: IconCatalog, isViewRender: boolean): Promise<PptxView[]> {
+  if (isViewRender || d.nodes.length <= VIEW_SLIDES_MIN_NODES) return [];
+  const out: PptxView[] = [];
+  for (const v of Object.keys(VIEWS) as ViewName[]) {
+    const part = filterDiagramByView(d, [v]);
+    if (part.nodes.length < VIEW_SLIDES_MIN_VIEW_NODES) continue;
+    const svg = renderSvg(part, await layoutDiagram(part), catalog).svg;
+    out.push({ label: VIEWS[v].title, png: await toPng(svg) });
+  }
+  return out;
+}
+
 async function prepareCatalog(cacheDir: string): Promise<IconCatalog | number> {
   try {
     await ensureIconPacks({ cacheDir, sources: sourcesFor(cacheDir), skipRecentFailures: true, onWarning: (message) => console.warn(message) });
@@ -649,6 +671,7 @@ async function merge(args: string[]): Promise<number> {
     byEnds.set(key, [...(byEnds.get(key) ?? []), e.id]);
   }
   for (const [ends, ids] of byEnds) if (ids.length > 1) console.warn(`warning duplicate-edge-endpoints ${ends}: ${ids.join(", ")}`);
+  for (const w of duplicateNodeIconLabels(result.diagram!.nodes)) console.warn(w);
 
   const out = resolve(outOption);
   mkdirSync(dirname(out), { recursive: true });

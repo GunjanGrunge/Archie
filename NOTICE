@@ -1,0 +1,9 @@
+Archie
+Copyright 2026 Gunjan
+
+This product includes the Archie logo and name, released under the same
+Apache License 2.0 as the code (no additional trademark restriction).
+
+Third-party material (vendor icon sets that are downloaded on the user's
+machine and never bundled, the Noto Sans font, and npm dependencies) is
+listed in plugins/archie/NOTICE.md.

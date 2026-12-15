@@ -1,3 +1,5 @@
+> Historical design document written under the working name "cloud-architect"; the product is now called Archie.
+
 # Solution Architecture Diagram Plugin Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.

@@ -1,0 +1,42 @@
+{
+  "name": "archie-renderer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Renderer and command line tool for the Archie plugin",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/GunjanGrunge/Archie.git",
+    "directory": "plugins/archie/renderer"
+  },
+  "homepage": "https://github.com/GunjanGrunge/Archie",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "archie": "bin/archie.mjs"
+  },
+  "scripts": {
+    "build": "tsc && node scripts/copy-assets.mjs",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@expo-google-fonts/noto-sans": "0.4.2",
+    "@resvg/resvg-wasm": "^2.6.2",
+    "@types/node": "^20.14.0",
+    "elkjs": "^0.9.3",
+    "fflate": "^0.8.2",
+    "jpeg-js": "^0.4.4",
+    "pptxgenjs": "^3.12.0",
+    "typescript": "^5.5.0",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/pngjs": "^6.0.5",
+    "fast-xml-parser": "^5.12.1",
+    "parse5": "^7.1.2",
+    "pngjs": "^7.0.0",
+    "vitest": "^2.0.0"
+  }
+}

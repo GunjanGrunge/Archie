@@ -1,0 +1,13 @@
+{
+  "name": "archie",
+  "version": "0.1.0",
+  "description": "Archie designs cloud solution architecture diagrams (Azure, AWS, GCP, multi-cloud, hybrid) from requirements and exports them to PNG, JPEG, HTML and PowerPoint with the official icons.",
+  "author": {
+    "name": "Gunjan",
+    "url": "https://github.com/GunjanGrunge"
+  },
+  "license": "Apache-2.0",
+  "repository": "https://github.com/GunjanGrunge/Archie",
+  "homepage": "https://github.com/GunjanGrunge/Archie",
+  "keywords": ["architecture", "diagrams", "azure", "aws", "gcp", "solution-architecture", "pptx"]
+}

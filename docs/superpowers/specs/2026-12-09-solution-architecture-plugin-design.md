@@ -1,3 +1,5 @@
+> Historical design document written under the working name "cloud-architect"; the product is now called Archie.
+
 # Solution Architecture Diagram Plugin: Design
 
 Date: 2026-12-09

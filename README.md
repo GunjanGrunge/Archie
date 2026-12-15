@@ -39,7 +39,7 @@ endpoints, ExpressRoute to a data centre, central logging. PNG and PowerPoint.
 
 Archie asks a few questions, restates the requirements and waits for your confirmation, then runs specialist agents for network, identity and security, and compute and data, followed by an operations and cost review and a composer that merges the result. Everything is written to `diagrams/<slug>/` in your current folder: `diagram.json` (the source of every export), `requirements.md`, the agents' fragments, and the files for the formats you asked for.
 
-For client slides where the full diagram is too dense, render one area only with `--view net`, `--view sec` or `--view app` (network, security, application). `/archie:export-diagram` re-exports an existing diagram.
+For client slides where the full diagram is too dense, render one area only with `--view net`, `--view sec` or `--view app` (network, security, application). The PowerPoint deck is capped at 20 slides and, for diagrams with more than 30 nodes, adds a slide for each of the network, security and application views automatically. `/archie:export-diagram` re-exports an existing diagram.
 
 ## Requirements
 

@@ -70,7 +70,7 @@ Output, in `diagrams/<slug>/` under your current working directory:
 | `fragments/` | The specialists' fragments, `skeleton.json`, the composer's working files. Kept so a later change can reuse them. |
 | `<title>.png`, `<title>.jpeg` | Raster images. |
 | `<title>.html` | A single self-contained page: the diagram plus a panel with numbered explanations; hovering or clicking a component highlights its explanation. |
-| `<title>.pptx` | A deck: title and summary, the diagram, requirements and use cases, component walkthrough, security and compliance, cost and risks, assumptions and open questions. |
+| `<title>.pptx` | A deck of at most 20 slides: title and summary, the diagram (plus one slide each for the network, security and application views when the diagram has more than 30 nodes), requirements and use cases, component walkthrough, security and compliance, cost and risks, assumptions and open questions, next steps. See "PowerPoint deck". |
 
 The file name comes from the diagram title and keeps Unicode letters; the lead reads the exact paths from the `render` output.
 
@@ -124,6 +124,27 @@ node renderer/bin/archie.mjs render diagrams/contoso-landing-zone/diagram.json -
 ## Views
 
 `render --view net` (network), `--view sec` (identity and security) or `--view app` (application) renders only that area, for client slides where the full diagram's text is too small. Repeat the option or use commas for a union (`--view net,sec`); `all` (the default) is the whole diagram. A view keeps the nodes whose id starts with the prefix (`net-`, `sec-`, `app-`), all groups around them (up to the top), and the edges whose both ends are kept; groups left empty are dropped, the title gets a suffix such as ` (Network view)`, and the files are named `<name>-net.png` and so on, next to the full diagram. Assumptions, risks and open questions are the same in every view. Views rely on the specialists prefixing their ids, so they only work for diagrams made by the `architect` skill (or hand-made diagrams that follow the same prefixes); when no node carries the prefix the command exits with `1` and a one-line message.
+
+### PowerPoint deck
+
+The deck never has more than 20 slides, for any diagram, and its text never overflows a slide. Typical structure and limits:
+
+| Section | Slides |
+| --- | --- |
+| Title (with the summary when it fits; a long summary gets its own slide, at most 2) | 1 |
+| Requirements and use cases | at most 2 |
+| Diagram, then the view slides below | 1 + views |
+| Component walkthrough (8 notes per slide) | at most 4 |
+| Security and compliance | at most 2 |
+| Cost and risks (two columns: cost notes first, then risks, each in the order given in `diagram.json`) | at most 3 |
+| Assumptions and open questions | at most 3 |
+| Next steps (at most 6 bullets, derived from open questions and risks) | 1 |
+
+When a section needs more slides than it may use, it shows its first items and ends with a line such as `N more items are listed in the HTML page` (walkthrough: `N more components are described in the HTML page and in diagram.json`). The HTML page and `diagram.json` always hold everything. A small diagram that fits shows no such line. If assumptions and open questions do not both fit, the open questions come first.
+
+**View slides.** A diagram with more than 30 nodes is unreadable as one picture on a slide, so when `pptx` is among the formats `render` adds, right after the full diagram slide, one more diagram slide for each of the network, security and application views (`net-`, `sec-`, `app-` ids) that has at least 3 nodes, titled `<title> (Network view)`, `(Security view)` or `(Application view)`. These slides count towards the 20. They are skipped silently when the diagram has no prefixed ids (for example a hand-made diagram), when it has 30 nodes or fewer, and when `--view` was given (a view render stays a single diagram). No flag is needed.
+
+**Client wording.** The HTML page and the deck are for clients: internal hints the agents leave in `diagram.json` (`Wiring: ...`, `Needs <agent>: ...` prefixes, `Omitted for budget: ...`, `Node budget exceeded ...`) are removed or rewritten in plain English there. `diagram.json` itself is never changed by an export.
 
 ## Icon packs
 

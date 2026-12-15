@@ -4,6 +4,7 @@
     "name": "Gunjan",
     "url": "https://github.com/GunjanGrunge"
   },
+  "description": "Archie: a Claude Code plugin that designs cloud solution architecture diagrams (Azure, AWS, GCP, multi-cloud, hybrid) from requirements and exports PNG, JPEG, HTML or PowerPoint.",
   "plugins": [
     {
       "name": "archie",

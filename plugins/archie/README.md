@@ -189,6 +189,7 @@ The lead (the `architect` skill) coordinates, owns the confirmation step, the sk
 
 - **Exit code 3** (first run, `setup-icons`, `render`, `validate`): the icon packs could not be downloaded. Check your connection, then retry. This tool ignores `HTTPS_PROXY`: behind a proxy, or when one provider's URL has changed (AWS's does about every quarter), install a downloaded zip with `setup-icons --from-zip` or override the URL; see [Icon packs](#icon-packs).
 - **Exit code 4**: the launcher could not install or build the renderer. Check that `node` and `npm` run in your terminal (Node 20 or newer) and read the npm output printed above the message.
+- **A write is blocked as a "sensitive file"** (Claude Code asks for permission, or in a non-interactive session simply refuses, when the skill writes `.slug-input.txt` or the `diagrams/` folder): the working folder is inside `~/.claude/` or another protected location, which Claude Code treats as sensitive. Start the session from a normal project folder (for example `~/projects/my-architecture`) instead.
 - **Stack traces**: set `ARCHIE_DEBUG=1` to print them for unexpected errors.
 - **Stale lock**: parallel first runs share a lock folder, `renderer/.first-run.lock`. A lock from a crashed process is detected and removed automatically (after its process is gone, or after 15 minutes); if a run still waits, delete that folder.
 - **Reset the renderer**: delete `renderer/node_modules` (and `renderer/dist` if you like) and run any command; the launcher reinstalls and rebuilds.

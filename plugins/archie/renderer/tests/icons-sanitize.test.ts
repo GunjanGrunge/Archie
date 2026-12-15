@@ -5,16 +5,17 @@ import { fileURLToPath } from "node:url";
 import { XMLValidator } from "fast-xml-parser";
 import { buildCatalog, defaultAliasesPath } from "../src/icons/catalog.js";
 import { embedIcon } from "../src/svg.js";
+import { realIconCache } from "./helpers/real-cache.js";
 import { sanitizeSvg } from "../src/export/html.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const CACHE = resolve(here, "../../../../../.superpowers/sdd/2026-12-09-solution-architecture-plugin/icon-cache");
+const CACHE = realIconCache() ?? "";
 
 const countTags = (s: string) => (s.match(/<[A-Za-z][^\s>\/]*/g) ?? []).length;
 const countRules = (s: string) =>
   [...s.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].reduce((n, m) => n + (m[1].match(/\{/g) ?? []).length, 0);
 
-describe.runIf(existsSync(CACHE))("real icon pack through embedIcon + sanitizeSvg", () => {
+describe.runIf(CACHE !== "")("real icon pack through embedIcon + sanitizeSvg", () => {
   it("loses no element and no style rule for any icon, and output is well-formed and idempotent", () => {
     const cat = buildCatalog(CACHE, defaultAliasesPath());
     const lossy: string[] = [];

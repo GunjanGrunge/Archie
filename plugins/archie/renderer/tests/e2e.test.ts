@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { main, runCli, slugify } from "../src/cli.js";
+import { realIconCache } from "./helpers/real-cache.js";
 import { iconIdsOf, writeStubIconCache } from "./helpers/stub-icons.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -286,11 +287,9 @@ describe("runCli", () => {
   });
 });
 
-const REAL_CACHE = fileURLToPath(
-  new URL("../../../../../.superpowers/sdd/2026-12-09-solution-architecture-plugin/icon-cache", import.meta.url),
-);
+const REAL_CACHE = realIconCache() ?? "";
 
-describe.skipIf(!existsSync(REAL_CACHE))("landing zone fixture against the real icon packs", () => {
+describe.skipIf(REAL_CACHE === "")("landing zone fixture against the real icon packs", () => {
   it("validates with no unknown icons", async () => {
     const c = capture();
     expect(await main(["validate", FIXTURE, "--cache-dir", REAL_CACHE])).toBe(0);

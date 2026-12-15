@@ -5,6 +5,7 @@ import { XMLParser, XMLValidator } from "fast-xml-parser";
 import { renderSvg } from "../src/svg.js";
 import { layoutDiagram } from "../src/layout.js";
 import { buildCatalog, defaultAliasesPath, type IconCatalog, type IconEntry } from "../src/icons/catalog.js";
+import { realIconCache } from "./helpers/real-cache.js";
 import type { Diagram } from "../src/schema.js";
 
 const ICON_A =
@@ -231,11 +232,9 @@ describe("renderSvg root attributes", () => {
   });
 });
 
-const PACKS = fileURLToPath(
-  new URL("../../../../../.superpowers/sdd/2026-12-09-solution-architecture-plugin/icon-cache", import.meta.url),
-);
+const PACKS = realIconCache() ?? "";
 
-describe.skipIf(!existsSync(PACKS))("renderSvg with real icon packs", () => {
+describe.skipIf(PACKS === "")("renderSvg with real icon packs", () => {
   it("renders real vendor icons into valid XML with unique ids and resolvable references", async () => {
     const cat = buildCatalog(PACKS, defaultAliasesPath());
     const picks = ["azure", "aws", "gcp"].flatMap((p) => cat.list(p as "azure").slice(0, 4).map((e) => e.id));

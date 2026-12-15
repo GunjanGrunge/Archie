@@ -10,14 +10,13 @@ import { buildCatalog, defaultAliasesPath } from "../src/icons/catalog.js";
 import { layoutDiagram } from "../src/layout.js";
 import { DiagramSchema, type Diagram } from "../src/schema.js";
 import { renderSvg } from "../src/svg.js";
+import { realIconCache } from "./helpers/real-cache.js";
 import { writeStubIconCache } from "./helpers/stub-icons.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FIXDIR = join(here, "fixtures");
-const REAL_CACHE = fileURLToPath(
-  new URL("../../../../../.superpowers/sdd/2026-12-09-solution-architecture-plugin/icon-cache", import.meta.url),
-);
-const HAVE_REAL = existsSync(REAL_CACHE);
+const REAL_CACHE = realIconCache() ?? "";
+const HAVE_REAL = REAL_CACHE !== "";
 const agentsDir = join(here, "..", "..", "agents");
 const reference = readFileSync(join(here, "..", "..", "skills", "architect", "reference.md"), "utf8");
 

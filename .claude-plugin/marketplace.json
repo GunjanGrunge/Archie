@@ -1,0 +1,18 @@
+{
+  "name": "archie",
+  "owner": {
+    "name": "Gunjan",
+    "url": "https://github.com/GunjanGrunge"
+  },
+  "plugins": [
+    {
+      "name": "archie",
+      "source": "./plugins/archie",
+      "description": "Designs cloud solution architecture diagrams (Azure, AWS, GCP, multi-cloud, hybrid) from requirements and exports them to PNG, JPEG, HTML and PowerPoint with the official icons.",
+      "version": "0.1.0",
+      "category": "development",
+      "tags": ["architecture", "diagrams", "azure", "aws", "gcp"],
+      "keywords": ["architecture", "diagrams", "azure", "aws", "gcp", "solution-architecture", "pptx"]
+    }
+  ]
+}

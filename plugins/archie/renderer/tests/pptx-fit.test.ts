@@ -129,8 +129,8 @@ const bodyText = (slides: string[]) => slides.flatMap((x) => textBoxes(x).filter
 const png = makePng();
 
 describe("toPptx text fit", () => {
-  it("a single 3000-char requirement is split across slides, fully preserved, and fits", async () => {
-    const long = Array.from({ length: 500 }, (_, i) => `w${i}x`).join(" ").slice(0, 3000);
+  it("a single 2000-char requirement is split across slides, fully preserved, and fits", async () => {
+    const long = Array.from({ length: 500 }, (_, i) => `w${i}x`).join(" ").slice(0, 2000);
     const slides = load(await toPptx(base({ requirements: [long] }), png, { a: 1 }));
     assertGeometry(slides);
     const req = slides.filter((x) => /Requirements and use cases/.test(x));
@@ -139,15 +139,15 @@ describe("toPptx text fit", () => {
     expect(norm(bodyText(req).split("\n").filter((l) => l !== "Requirements").join(""))).toContain(norm(long));
   });
 
-  it("an unbroken 3000-char token is hard-split and preserved", async () => {
-    const long = "x".repeat(3000);
+  it("an unbroken 2000-char token is hard-split and preserved", async () => {
+    const long = "x".repeat(2000);
     const slides = load(await toPptx(base({ requirements: [long] }), png, { a: 1 }));
     assertGeometry(slides);
-    expect(norm(allText(slides)).split("x").length - 1).toBe(3000);
+    expect(norm(allText(slides)).split("x").length - 1).toBe(2000);
   });
 
   it("hard-splitting a long URL inserts zero-width spaces, never spaces", async () => {
-    const url = "https://example.com/" + "segment-0123456789/".repeat(150) + "end";
+    const url = "https://example.com/" + "segment-0123456789/".repeat(80) + "end";
     const slides = load(await toPptx(base({ requirements: ["See " + url] }), png, { a: 1 }));
     assertGeometry(slides);
     const body = bodyText(slides.filter((x) => /Requirements and use cases/.test(x)))
@@ -212,13 +212,21 @@ describe("toPptx text fit", () => {
     expect(t).not.toContain("Risks");
   });
 
-  it("a 3000-char summary moves to its own Summary slides, preserved, and fits", async () => {
-    const summary = Array.from({ length: 600 }, (_, i) => `s${i}`).join(" ").slice(0, 3000);
+  it("a 2000-char summary moves to its own Summary slides, preserved, and fits", async () => {
+    const summary = Array.from({ length: 600 }, (_, i) => `s${i}`).join(" ").slice(0, 2000);
     const slides = load(await toPptx(base({ summary }), png, { a: 1 }));
     assertGeometry(slides);
     const text = allText(slides);
     expect(text).toContain("Summary");
     expect(norm(bodyText(slides))).toContain(norm(summary));
+  });
+
+  it("a single requirement far beyond the page cap is cut with an ellipsis, in at most 2 slides", async () => {
+    const long = Array.from({ length: 2000 }, (_, i) => `w${i}`).join(" ");
+    const slides = load(await toPptx(base({ requirements: [long] }), png, { a: 1 }));
+    assertGeometry(slides);
+    expect(slides.filter((x) => /Requirements and use cases/.test(x)).length).toBeLessThanOrEqual(2);
+    expect(allText(slides)).toContain("…");
   });
 
   it("a short summary stays on the title slide", async () => {

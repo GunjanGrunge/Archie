@@ -1,4 +1,4 @@
-import { displayAssumption } from "./html.js";
+import { clientAssumptions, clientNotes } from "./client-text.js";
 import PptxModule from "pptxgenjs";
 import type { Diagram } from "../schema.js";
 
@@ -20,6 +20,16 @@ const BODY_H = 5.4;
 const BODY_PT = 16;
 const MAX_BULLETS = 7;
 const MAX_WALKTHROUGH = 8;
+/** The deck never has more slides than this, whatever the diagram. */
+export const MAX_SLIDES = 20;
+/** Page caps per section; a section that needs more ends with an "N more ... HTML page" line. */
+const CAP_REQUIREMENTS = 2;
+const CAP_SUMMARY = 2;
+const CAP_WALKTHROUGH = 4;
+const CAP_SECURITY = 2;
+const CAP_COST_RISKS = 3;
+const CAP_ASSUMPTIONS = 3;
+const MAX_NEXT_STEPS = 6;
 
 // ---- Central text-fit model (every text box uses it) ----------------------------------------------
 const CHAR_EM = 0.55; // average Latin glyph width, in em
@@ -148,6 +158,8 @@ interface Entry {
   lead?: string;
   /** Continuation piece of an over-long item: rendered without a bullet. */
   cont?: boolean;
+  /** "N more ... in the HTML page" line closing a capped section: not an item. */
+  end?: boolean;
 }
 
 const full = (e: Entry): string => (e.lead ?? "") + e.text;
@@ -259,13 +271,44 @@ function paragraphs(page: Entry[], bullets: boolean): TextProps[] {
 
 const bodyBox = (bullets: boolean): Box => ({ w: CONTENT_W, h: BODY_H, pt: BODY_PT, indent: bullets ? BULLET_INDENT_IN : 0 });
 
-function listSlides(pres: PptxGenJS, title: string, entries: Entry[], opts: { bullets?: boolean; maxItems?: number } = {}): void {
-  const bullets = opts.bullets ?? true;
-  paginate(entries, bodyBox(bullets), opts.maxItems).forEach((page, i) => {
+const countItems = (es: Entry[]): number => es.filter((e) => !e.heading && !e.cont && !e.end).length;
+
+const moreItems = (n: number): string => `${n} more ${n === 1 ? "item is" : "items are"} listed in the HTML page`;
+const moreComponents = (n: number): string => `${n} more ${n === 1 ? "component is" : "components are"} described in the HTML page and in diagram.json`;
+
+/**
+ * `paginate`, limited to `maxPages`. When the content needs more pages, whole items are dropped from the end
+ * (or the tail of an over-long one, marked with an ellipsis) are dropped from the end until the rest plus a
+ * closing line (`ending(n)`, n = items left out) fits in `maxPages`.
+ */
+function cappedPages(entries: Entry[], b: Box, maxPages: number, ending: (n: number) => string, maxItems?: number): Entry[][] {
+  const pages = paginate(entries, b, maxItems);
+  if (pages.length <= maxPages) return pages;
+  // Pre-split so that dropping from the end never cuts an item in the middle.
+  const flat = entries.flatMap((e) => (e.heading ? [e] : splitEntry(e, b)));
+  const total = countItems(flat);
+  const kept = [...flat];
+  for (;;) {
+    const cand = paginate([...kept, { text: ending(total - countItems(kept)), cont: true, end: true }], b, maxItems);
+    if (cand.length <= maxPages) return cand;
+    // Drop the last piece; when that cuts into an item, the item ends in an ellipsis.
+    const x = kept.pop();
+    if (x?.cont && kept.length) {
+      const last = kept[kept.length - 1];
+      kept[kept.length - 1] = { ...last, text: last.text.replace(/…$/, "").trimEnd() + "…" };
+    }
+    while (kept.length && kept[kept.length - 1].heading) kept.pop();
+    if (!kept.length) return cand.slice(0, maxPages);
+  }
+}
+
+function emitList(pres: PptxGenJS, title: string, pages: Entry[][], bullets: boolean): void {
+  pages.forEach((page, i) => {
     const s = newSlide(pres, title, i > 0);
     s.addText(paragraphs(page, bullets) as never, { x: MARGIN_X, y: BODY_Y, w: CONTENT_W, h: BODY_H, valign: "top", margin: 0 });
   });
 }
+
 
 const bullets = (xs: string[]): Entry[] => xs.map((text) => ({ text }));
 const section = (heading: string, xs: string[]): Entry[] => (xs.length ? [{ text: heading, heading: true }, ...bullets(xs)] : []);
@@ -279,14 +322,120 @@ function pngSize(png: Buffer): { w: number; h: number } {
   return { w, h };
 }
 
-export async function toPptx(d: Diagram, png: Buffer, numbering: Record<string, number>): Promise<Buffer> {
+export interface PptxView {
+  /** "Network", "Security" or "Application": the slide is titled "<Diagram title> (<label> view)". */
+  label: string;
+  png: Buffer;
+}
+
+function addDiagramSlide(pres: PptxGenJS, caption: string, png: Buffer, size: { w: number; h: number }, alt: string): void {
+  const s = pres.addSlide();
+  s.background = { color: "FFFFFF" };
+  const cap = fitText(caption, SLIDE_W - 1, 0.4, [14], 1);
+  s.addText(cap.text, { x: 0.5, y: 0.2, w: SLIDE_W - 1, h: 0.4, fontFace: FONT, fontSize: cap.pt, color: BODY_COLOR, valign: "middle", margin: 0 });
+  const areaX = 0.5, areaY = 0.75, areaW = SLIDE_W - 1, areaH = SLIDE_H - 0.75 - 0.6;
+  const scale = Math.min(areaW / size.w, areaH / size.h);
+  const w = size.w * scale, h = size.h * scale;
+  s.addImage({ data: "image/png;base64," + png.toString("base64"), x: areaX + (areaW - w) / 2, y: areaY + (areaH - h) / 2, w, h, altText: alt });
+  addNumber(s);
+}
+
+/** Shortens `text` at a word boundary so that it needs at most `maxLines` lines at `units` per line. */
+function clampWords(text: string, units: number, maxLines: number): string {
+  const { lines } = wrapLinesEx(text, units);
+  if (lines.length <= maxLines) return text;
+  const words = text.split(/\s+/).filter(Boolean);
+  let lo = 0, hi = words.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (wrapLines(words.slice(0, mid).join(" ") + "…", units).length <= maxLines) lo = mid;
+    else hi = mid - 1;
+  }
+  return words.slice(0, lo).join(" ") + "…";
+}
+
+/**
+ * The deck. At most MAX_SLIDES slides for any diagram (see the caps above); text that does not fit ends a
+ * section with an "N more ... in the HTML page" line. Client text goes through `client-text.ts`; `d` is
+ * never modified. `opts.views` adds one picture slide per view right after the full diagram slide, as far
+ * as the slide limit allows.
+ */
+export async function toPptx(d: Diagram, png: Buffer, numbering: Record<string, number>, opts: { views?: PptxView[] } = {}): Promise<Buffer> {
   const { w: pw, h: ph } = pngSize(png);
+  const viewSizes = (opts.views ?? []).map((v) => ({ v, size: pngSize(v.png) }));
+
+  const risks = clientNotes(d.risks);
+  const openQuestions = clientNotes(d.openQuestions);
+  const costNotes = clientNotes(d.costNotes);
+  const securityNotes = clientNotes(d.securityNotes);
+  const assumptions = clientAssumptions(d.assumptions);
+
+  // ---- Plan every text section first, so the view slides get exactly the slides that are left ----
+  const fits = d.summary.trim()
+    ? [20, 18, 16].some((pt) => {
+        const b: Box = { w: SLIDE_W - 1.8, h: 2.8, pt, indent: 0 };
+        return wrapLines(d.summary, unitsPerLine(b)).length * lineHeightPt(b) <= capacityPt(b);
+      })
+    : true;
+  const summaryPages = fits
+    ? []
+    : (() => {
+        const b = bodyBox(false);
+        const maxLines = Math.floor((capacityPt(b) - lineHeightPt(b) - PARA_AFTER_PT - HEAD_BEFORE_PT) / lineHeightPt(b));
+        const text = clampWords(d.summary, unitsPerLine(b), CAP_SUMMARY * maxLines - 2);
+        return paginate([{ text }], b).slice(0, CAP_SUMMARY);
+      })();
+
+  const reqPages = cappedPages([...section("Requirements", d.requirements), ...section("Use cases", d.useCases)], bodyBox(true), CAP_REQUIREMENTS, moreItems);
+
+  const index = new Map(d.nodes.map((n, i) => [n.id, i]));
+  const given = (id: string): number | undefined => (Number.isFinite(numbering[id]) ? numbering[id] : undefined);
+  const maxNum = Math.max(0, ...d.nodes.map((n) => given(n.id) ?? 0));
+  const nodes = [...d.nodes].sort((a, b) => {
+    const x = given(a.id), y = given(b.id);
+    if (x !== undefined && y !== undefined) return x - y || index.get(a.id)! - index.get(b.id)!;
+    if (x !== undefined) return -1;
+    if (y !== undefined) return 1;
+    return index.get(a.id)! - index.get(b.id)!;
+  });
+  let k = 0;
+  const walkEntries: Entry[] = nodes.map((n) => ({ lead: `${given(n.id) ?? maxNum + ++k}. ${n.label}`, text: n.note ? ` — ${n.note}` : "" }));
+  const walkPages = cappedPages(walkEntries, bodyBox(false), CAP_WALKTHROUGH, moreComponents, MAX_WALKTHROUGH);
+
+  const secPages = cappedPages(bullets(securityNotes), bodyBox(true), CAP_SECURITY, moreItems);
+
+  // Cost and risks: two headed columns, paired page by page; a heading only where the column has items.
+  // Highest priority first: the notes in the order given, cost before risks.
+  const cols = [
+    { heading: "Cost", items: costNotes },
+    { heading: "Risks", items: risks },
+  ].filter((c) => c.items.length);
+  const colW = (CONTENT_W - 0.5) / 2;
+  const HEAD_H = 0.55;
+  const colBox: Box = { w: colW, h: BODY_H - HEAD_H, pt: BODY_PT, indent: BULLET_INDENT_IN };
+  const colPages = cols.map((c) => cappedPages(bullets(c.items), colBox, CAP_COST_RISKS, moreItems));
+  const costSlides = cols.length ? Math.max(...colPages.map((p) => p.length)) : 0;
+
+  const assumptionEntries = section("Assumptions", assumptions);
+  const questionEntries = section("Open questions", openQuestions);
+  let asmPages = cappedPages([...assumptionEntries, ...questionEntries], bodyBox(true), CAP_ASSUMPTIONS, moreItems);
+  // When something has to be left out, the questions (which need an answer) go first.
+  if (asmPages.some((p) => p.some((e) => e.end))) asmPages = cappedPages([...questionEntries, ...assumptionEntries], bodyBox(true), CAP_ASSUMPTIONS, moreItems);
+
+  // Next steps: plain derivation from open questions and risks
+  const allSteps = [...openQuestions.map((q) => `Resolve: ${q}`), ...risks.map((r) => `Mitigate: ${r}`)];
+  const stepPages = cappedPages(bullets(allSteps.slice(0, MAX_NEXT_STEPS)), bodyBox(true), 1, moreItems);
+
+  const fixed =
+    1 + summaryPages.length + reqPages.length + 1 + walkPages.length + secPages.length + costSlides + asmPages.length + stepPages.length;
+  const views = viewSizes.slice(0, Math.max(0, MAX_SLIDES - fixed));
+
+  // ---- Emit ----
   const pres = new PptxCtor();
   pres.layout = "LAYOUT_WIDE";
   pres.title = d.title;
 
   // 1. Title (+ summary when it fits at >= 16pt; otherwise on its own "Summary" slide(s))
-  let summarySeparate = false;
   {
     const s = pres.addSlide();
     s.background = { color: "FFFFFF" };
@@ -294,9 +443,9 @@ export async function toPptx(d: Diagram, png: Buffer, numbering: Record<string, 
     const t = fitText(d.title, TW, 2.1, [40, 36, 32, 28], 3);
     s.addText(t.text, { x: 0.9, y: 1.2, w: TW, h: 2.1, fontFace: FONT, fontSize: t.pt, bold: true, color: TITLE_COLOR, valign: "bottom", margin: 0 });
     s.addShape("rect", { x: 0.9, y: 3.4, w: 2.2, h: 0.06, fill: { color: ACCENT }, line: { color: ACCENT, width: 0 } });
-    if (d.summary.trim()) {
+    if (d.summary.trim() && fits) {
       const SH = 2.8;
-      let fit: number | undefined;
+      let fit = 16;
       for (const pt of [20, 18, 16]) {
         const b: Box = { w: TW, h: SH, pt, indent: 0 };
         if (wrapLines(d.summary, unitsPerLine(b)).length * lineHeightPt(b) <= capacityPt(b)) {
@@ -304,81 +453,37 @@ export async function toPptx(d: Diagram, png: Buffer, numbering: Record<string, 
           break;
         }
       }
-      if (fit) s.addText(d.summary, { x: 0.9, y: 3.7, w: TW, h: SH, fontFace: FONT, fontSize: fit, color: BODY_COLOR, valign: "top", margin: 0 });
-      else summarySeparate = true;
+      s.addText(d.summary, { x: 0.9, y: 3.7, w: TW, h: SH, fontFace: FONT, fontSize: fit, color: BODY_COLOR, valign: "top", margin: 0 });
     }
     addNumber(s);
   }
-  if (summarySeparate) listSlides(pres, "Summary", [{ text: d.summary }], { bullets: false });
+  emitList(pres, "Summary", summaryPages, false);
 
   // 2. Requirements and use cases
-  listSlides(pres, "Requirements and use cases", [...section("Requirements", d.requirements), ...section("Use cases", d.useCases)]);
+  emitList(pres, "Requirements and use cases", reqPages, true);
 
-  // 3. Architecture diagram: fit inside margins, centred, title as a small one-line caption
-  {
-    const s = pres.addSlide();
-    s.background = { color: "FFFFFF" };
-    const cap = fitText(d.title, SLIDE_W - 1, 0.4, [14], 1);
-    s.addText(cap.text, { x: 0.5, y: 0.2, w: SLIDE_W - 1, h: 0.4, fontFace: FONT, fontSize: cap.pt, color: BODY_COLOR, valign: "middle", margin: 0 });
-    const areaX = 0.5, areaY = 0.75, areaW = SLIDE_W - 1, areaH = SLIDE_H - 0.75 - 0.6;
-    const scale = Math.min(areaW / pw, areaH / ph);
-    const w = pw * scale, h = ph * scale;
-    s.addImage({ data: "image/png;base64," + png.toString("base64"), x: areaX + (areaW - w) / 2, y: areaY + (areaH - h) / 2, w, h, altText: `Architecture diagram: ${d.title}` });
-    addNumber(s);
+  // 3. Architecture diagram (and, for large diagrams, one slide per view)
+  addDiagramSlide(pres, d.title, png, { w: pw, h: ph }, `Architecture diagram: ${d.title}`);
+  for (const { v, size } of views) {
+    const title = `${d.title} (${v.label} view)`;
+    addDiagramSlide(pres, title, v.png, size, `Architecture diagram: ${title}`);
   }
 
-  // 4+. Component walkthrough
-  {
-    const index = new Map(d.nodes.map((n, i) => [n.id, i]));
-    const given = (id: string): number | undefined => (Number.isFinite(numbering[id]) ? numbering[id] : undefined);
-    const maxNum = Math.max(0, ...d.nodes.map((n) => given(n.id) ?? 0));
-    const nodes = [...d.nodes].sort((a, b) => {
-      const x = given(a.id), y = given(b.id);
-      if (x !== undefined && y !== undefined) return x - y || index.get(a.id)! - index.get(b.id)!;
-      if (x !== undefined) return -1;
-      if (y !== undefined) return 1;
-      return index.get(a.id)! - index.get(b.id)!;
+  // 4. Component walkthrough, security, cost and risks, assumptions, next steps
+  emitList(pres, "Component walkthrough", walkPages, false);
+  emitList(pres, "Security and compliance", secPages, true);
+  for (let i = 0; i < costSlides; i++) {
+    const s = newSlide(pres, "Cost and risks", i > 0);
+    cols.forEach((c, ci) => {
+      const page = colPages[ci][i];
+      if (!page) return;
+      const x = MARGIN_X + ci * (colW + 0.5);
+      s.addText(c.heading, { x, y: BODY_Y, w: colW, h: 0.4, fontFace: FONT, fontSize: 20, bold: true, color: ACCENT, margin: 0 });
+      s.addText(paragraphs(page, true) as never, { x, y: BODY_Y + HEAD_H, w: colW, h: BODY_H - HEAD_H, valign: "top", margin: 0 });
     });
-    let k = 0;
-    const entries: Entry[] = nodes.map((n) => ({
-      lead: `${given(n.id) ?? maxNum + ++k}. ${n.label}`,
-      text: n.note ? ` — ${n.note}` : "",
-    }));
-    listSlides(pres, "Component walkthrough", entries, { bullets: false, maxItems: MAX_WALKTHROUGH });
   }
-
-  // Security and compliance
-  listSlides(pres, "Security and compliance", bullets(d.securityNotes));
-
-  // Cost and risks: two headed columns, paired page by page; a heading only where the column has items
-  if (d.costNotes.length || d.risks.length) {
-    const cols = [
-      { heading: "Cost", items: d.costNotes },
-      { heading: "Risks", items: d.risks },
-    ].filter((c) => c.items.length);
-    const colW = (CONTENT_W - 0.5) / 2;
-    const HEAD_H = 0.55;
-    const colBox: Box = { w: colW, h: BODY_H - HEAD_H, pt: BODY_PT, indent: BULLET_INDENT_IN };
-    const paged = cols.map((c) => paginate(bullets(c.items), colBox));
-    const n = Math.max(...paged.map((p) => p.length));
-    for (let i = 0; i < n; i++) {
-      const s = newSlide(pres, "Cost and risks", i > 0);
-      cols.forEach((c, ci) => {
-        const page = paged[ci][i];
-        if (!page) return;
-        const x = MARGIN_X + ci * (colW + 0.5);
-        s.addText(c.heading, { x, y: BODY_Y, w: colW, h: 0.4, fontFace: FONT, fontSize: 20, bold: true, color: ACCENT, margin: 0 });
-        s.addText(paragraphs(page, true) as never, { x, y: BODY_Y + HEAD_H, w: colW, h: BODY_H - HEAD_H, valign: "top", margin: 0 });
-      });
-    }
-  }
-
-  // Assumptions and open questions
-  listSlides(pres, "Assumptions and open questions", [...section("Assumptions", d.assumptions.map(displayAssumption)), ...section("Open questions", d.openQuestions)]);
-
-  // Next steps: plain derivation from open questions and risks, max 6 bullets
-  const steps = [...d.openQuestions.map((q) => `Resolve: ${q}`), ...d.risks.map((r) => `Mitigate: ${r}`)].slice(0, 6);
-  listSlides(pres, "Next steps", bullets(steps));
+  emitList(pres, "Assumptions and open questions", asmPages, true);
+  emitList(pres, "Next steps", stepPages, true);
 
   const out = (await pres.write({ outputType: "nodebuffer" })) as Buffer | Uint8Array;
   return Buffer.from(out);

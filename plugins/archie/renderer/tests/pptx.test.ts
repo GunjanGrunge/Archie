@@ -143,15 +143,15 @@ describe("toPptx", () => {
     expect(Buffer.from(s.files[`ppt/media/${media![1]}`]).equals(png)).toBe(true);
   });
 
-  it("continues a 25-item requirements list onto a second slide", async () => {
-    const requirements = Array.from({ length: 25 }, (_, i) => `Requirement ${i}`);
+  it("continues a 14-item requirements list onto a second slide", async () => {
+    const requirements = Array.from({ length: 14 }, (_, i) => `Requirement ${i}`);
     const s = slides(await toPptx(base({ requirements, useCases: [] }), png, NUM));
     const t = texts(s);
     const reqSlides = t.filter((x) => /Requirement \d+/.test(x));
     expect(reqSlides.length).toBeGreaterThanOrEqual(2);
     expect(reqSlides[1]).toContain("(cont.)");
     for (const r of reqSlides) expect((r.match(/Requirement \d+/g) ?? []).length).toBeLessThanOrEqual(7);
-    expect(t.join("")).toContain("Requirement 24");
+    expect(t.join("")).toContain("Requirement 13");
   });
 
   it("splits very long items rather than stacking them on one slide", async () => {

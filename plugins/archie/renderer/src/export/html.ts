@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import type { Diagram } from "../schema.js";
 import { sanitizeSvg } from "./sanitize.js";
+import { clientAssumptions, clientNotes, displayAssumption } from "./client-text.js";
 
-export { sanitizeSvg };
+export { sanitizeSvg, displayAssumption };
 
 function esc(s: string): string {
   return String(s)
@@ -96,23 +97,6 @@ notes.forEach(function(li){
 })();
 `;
 
-/**
- * Assumptions that only record a missing vendor icon (`no official icon: <name>`, `approximate icon: <service> shown with <icon label>`) read as plain English on
- * the client-facing pages. diagram.json keeps the original text.
- */
-export function displayAssumption(text: string): string {
-  const a = text.match(/^\s*approximate icon\s*:\s*([\s\S]+?)\s+shown with\s+([\s\S]*?)\s*$/i);
-  if (a) {
-    const service = a[1].trim();
-    const icon = a[2].replace(/[.;]+$/, "").trim();
-    if (service && icon) return `${service} is shown with a similar icon (${icon}) because no exact official icon exists.`;
-  }
-  const m = text.match(/^\s*no official icon\s*:\s*([\s\S]*?)\s*$/i);
-  if (!m || !m[1]) return text;
-  const name = m[1].replace(/[.;]+$/, "").trim();
-  return name ? `A neutral shape is used for ${name} because no official icon exists.` : text;
-}
-
 function list(title: string, items: string[]): string {
   if (!items.length) return "";
   return `<section><h2>${esc(title)}</h2><ul>${items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul></section>`;
@@ -145,11 +129,11 @@ export function toHtml(d: Diagram, svg: string, numbering: Record<string, number
     list("Requirements", d.requirements) +
     list("Use cases", d.useCases) +
     notes +
-    list("Security notes", d.securityNotes) +
-    list("Cost notes", d.costNotes) +
-    list("Assumptions", d.assumptions.map(displayAssumption)) +
-    list("Risks", d.risks) +
-    list("Open questions", d.openQuestions);
+    list("Security notes", clientNotes(d.securityNotes)) +
+    list("Cost notes", clientNotes(d.costNotes)) +
+    list("Assumptions", clientAssumptions(d.assumptions)) +
+    list("Risks", clientNotes(d.risks)) +
+    list("Open questions", clientNotes(d.openQuestions));
 
   // One inline script, allowed by its hash; nothing external, no inline event handlers.
   const scriptHash = createHash("sha256").update(SCRIPT, "utf8").digest("base64");

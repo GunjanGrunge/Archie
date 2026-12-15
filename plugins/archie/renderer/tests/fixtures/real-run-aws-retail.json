@@ -1,0 +1,997 @@
+{
+  "schemaVersion": 1,
+  "title": "Contoso Retail Order Platform on AWS",
+  "summary": "A multi-account AWS landing zone hosting an event-driven retail order platform in eu-west-1 with a warm/pilot-light disaster recovery region in eu-central-1, connected to an on-premises warehouse system over Direct Connect.",
+  "requirements": [
+    "Web store and mobile app for about 500,000 customers, peaks of 2,000 requests per second on sale days.",
+    "Product catalog with full-text search.",
+    "Orders paid through a third-party payment provider; platform never stores card numbers.",
+    "Order events drive event-driven fulfilment (stock reservation, shipping labels, customer notifications by email and SMS).",
+    "Existing on-premises warehouse management system stays on-premises, connected over private AWS Direct Connect.",
+    "Analytics platform with daily sales reports.",
+    "Staff sign in through the company identity provider with SSO and MFA; customers sign in with a customer identity service.",
+    "Multi-account landing zone: production, shared network, security tooling, log archive accounts.",
+    "Primary region eu-west-1, DR region eu-central-1, RPO 15 minutes, RTO 2 hours.",
+    "Centralised logging, threat detection, encryption with customer-managed keys.",
+    "CI/CD with infrastructure as code."
+  ],
+  "useCases": [
+    "A customer searches the catalog and places an order.",
+    "The payment provider confirms payment and fulfilment starts.",
+    "The warehouse system receives pick lists from the platform.",
+    "A customer receives an order notification.",
+    "A business analyst opens the daily sales report.",
+    "The platform fails over to the disaster recovery region."
+  ],
+  "nodes": [
+    {
+      "id": "net-users",
+      "label": "Customers and staff",
+      "icon": "generic.user",
+      "note": "Web store and mobile app customers (about 500,000) and company staff who use the platform."
+    },
+    {
+      "id": "net-internet",
+      "label": "Internet",
+      "icon": "generic.internet",
+      "note": "The public internet, where the third-party payment provider sends webhooks and receives the platform's API calls."
+    },
+    {
+      "id": "net-route53",
+      "label": "Route 53",
+      "icon": "aws.route-53",
+      "note": "Public DNS (name lookup) for the store, with health checks that point traffic to the DR region when the primary fails."
+    },
+    {
+      "id": "net-waf",
+      "label": "AWS WAF",
+      "icon": "aws.waf",
+      "note": "Web application firewall that filters malicious requests, including bots, before they reach the store."
+    },
+    {
+      "id": "net-cloudfront",
+      "label": "CloudFront",
+      "icon": "aws.cloudfront",
+      "note": "Content delivery network that caches pages and absorbs the 2,000 requests per second sale-day peaks close to customers."
+    },
+    {
+      "id": "net-alb",
+      "label": "Application Load Balancer",
+      "icon": "aws.elastic-load-balancing-application-load-balancer",
+      "note": "Spreads incoming web and API requests across the order services in two availability zones."
+    },
+    {
+      "id": "net-vpc-endpoints",
+      "label": "VPC endpoints",
+      "icon": "aws.vpc-endpoints",
+      "note": "Private doors to AWS services such as KMS so that this traffic never crosses the internet."
+    },
+    {
+      "id": "net-transit-gateway",
+      "label": "Transit Gateway",
+      "icon": "aws.transit-gateway",
+      "note": "Hub network, the central router all VPCs and the datacenter link connect through."
+    },
+    {
+      "id": "net-network-firewall",
+      "label": "AWS Network Firewall",
+      "icon": "aws.network-firewall",
+      "note": "Inspects traffic leaving the platform to the internet so only approved destinations such as the payment provider are reachable."
+    },
+    {
+      "id": "net-nat",
+      "label": "NAT gateway",
+      "icon": "aws.vpc-nat-gateway",
+      "note": "Lets private services make outbound calls, such as payment API requests, without being reachable from the internet."
+    },
+    {
+      "id": "net-direct-connect",
+      "label": "AWS Direct Connect",
+      "icon": "aws.direct-connect",
+      "note": "Dedicated private line between the warehouse datacenter and AWS, used for pick lists and stock data."
+    },
+    {
+      "id": "net-dx-gateway",
+      "label": "Direct Connect gateway",
+      "icon": "aws.direct-connect-gateway",
+      "note": "Lets the one Direct Connect line reach Transit Gateways in both Ireland and Frankfurt."
+    },
+    {
+      "id": "net-onprem-router",
+      "label": "Datacenter edge firewall",
+      "icon": "onprem.firewall",
+      "note": "Ends the Direct Connect link on the datacenter side and filters traffic to the warehouse system."
+    },
+    {
+      "id": "net-onprem-wms",
+      "label": "Warehouse management system",
+      "icon": "onprem.server",
+      "note": "The existing warehouse system that stays on-premises and receives pick lists from the platform."
+    },
+    {
+      "id": "net-dr-transit-gateway",
+      "label": "DR Transit Gateway",
+      "icon": "aws.transit-gateway",
+      "note": "Standby hub in Frankfurt so the warehouse link and the DR VPC keep working after a failover."
+    },
+    {
+      "id": "net-dr-alb",
+      "label": "DR Application Load Balancer",
+      "icon": "aws.elastic-load-balancing-application-load-balancer",
+      "note": "Standby entry point in Frankfurt that takes customer traffic when the primary region fails."
+    },
+    {
+      "id": "sec-corporate-idp",
+      "label": "Company identity provider (SAML/OIDC)",
+      "icon": "generic.security",
+      "note": "The existing company sign-in service that staff already use; it checks passwords and multi-factor authentication (MFA, a second proof of identity) before AWS is reached."
+    },
+    {
+      "id": "sec-identity-center",
+      "label": "IAM Identity Center",
+      "icon": "aws.iam-identity-center",
+      "note": "Gives staff single sign-on to the AWS accounts with role-based access, using identities federated from the company identity provider."
+    },
+    {
+      "id": "sec-scp",
+      "label": "AWS Organizations and service control policies",
+      "icon": "aws.organizations",
+      "note": "Sets organization-wide guardrails (service control policies, rules that cap what any account may do), such as allowed regions and protected security services."
+    },
+    {
+      "id": "sec-cloudtrail",
+      "label": "CloudTrail organization trail",
+      "icon": "aws.cloudtrail",
+      "note": "Records every API action in all accounts and regions and delivers the records to the log archive account."
+    },
+    {
+      "id": "sec-config",
+      "label": "AWS Config",
+      "icon": "aws.config",
+      "note": "Tracks resource configuration and flags drift from the rules, for example unencrypted storage."
+    },
+    {
+      "id": "sec-guardduty",
+      "label": "GuardDuty",
+      "icon": "aws.guardduty",
+      "note": "Detects suspicious activity such as unusual API calls or compromised workloads by analysing logs across accounts."
+    },
+    {
+      "id": "sec-security-hub",
+      "label": "Security Hub",
+      "icon": "aws.security-hub",
+      "note": "Collects findings from GuardDuty and Config into one place for the security team and checks accounts against security standards."
+    },
+    {
+      "id": "sec-kms",
+      "label": "AWS KMS customer-managed keys",
+      "icon": "aws.key-management-service",
+      "note": "Holds the encryption keys that Contoso controls for databases, storage and secrets, with key use logged."
+    },
+    {
+      "id": "sec-kms-dr",
+      "label": "KMS multi-Region replica key (DR)",
+      "icon": "aws.key-management-service",
+      "note": "A copy of the key in Frankfurt so replicated data can be decrypted after failover without re-encrypting it."
+    },
+    {
+      "id": "sec-secrets-manager",
+      "label": "AWS Secrets Manager",
+      "icon": "aws.secrets-manager",
+      "note": "Stores the payment provider credentials and database passwords and rotates them, so nothing is kept in code."
+    },
+    {
+      "id": "sec-task-role",
+      "label": "IAM task roles for workloads",
+      "icon": "aws.identity-and-access-management",
+      "note": "Gives each order service its own least-privilege identity (an IAM role) instead of long-lived access keys."
+    },
+    {
+      "id": "sec-cognito",
+      "label": "Amazon Cognito (customers)",
+      "icon": "aws.cognito",
+      "note": "Handles customer sign-up and sign-in for the web store and mobile app and issues tokens the order services check."
+    },
+    {
+      "id": "sec-waf",
+      "label": "AWS WAF",
+      "icon": "aws.waf",
+      "note": "Filters web requests in front of the load balancer, blocking common attacks, abusive bots and request floods."
+    },
+    {
+      "id": "sec-shield",
+      "label": "AWS Shield Advanced",
+      "icon": "aws.shield-aws-shield-advanced",
+      "note": "Protects the public entry point against large denial-of-service attacks, which matters on sale days."
+    },
+    {
+      "id": "app-apigw",
+      "label": "API Gateway",
+      "icon": "aws.api-gateway",
+      "note": "Single front door for the web and mobile app APIs and for the payment provider's webhooks, handling throttling and request routing."
+    },
+    {
+      "id": "app-s3-static",
+      "label": "S3 static web assets",
+      "icon": "aws.simple-storage-service",
+      "note": "Holds the web store's static files (pages, images, scripts), which the content delivery network serves to customers."
+    },
+    {
+      "id": "app-ecs",
+      "label": "Order services on ECS Fargate",
+      "icon": "aws.fargate",
+      "note": "Runs the catalog, basket and order services as containers without managing servers, scaling for 2,000 requests per second sale-day peaks."
+    },
+    {
+      "id": "app-aurora",
+      "label": "Aurora PostgreSQL (orders)",
+      "icon": "aws.aurora",
+      "note": "Managed relational database that stores customers' orders and payment status (never card numbers), with a copy in a second region."
+    },
+    {
+      "id": "app-opensearch",
+      "label": "OpenSearch catalog search",
+      "icon": "aws.opensearch-service",
+      "note": "Provides full-text search over the product catalog so customers find products quickly."
+    },
+    {
+      "id": "app-eventbridge",
+      "label": "EventBridge order events",
+      "icon": "aws.eventbridge",
+      "note": "Event bus that receives order and payment events and routes them to the fulfilment steps."
+    },
+    {
+      "id": "app-sqs",
+      "label": "SQS fulfilment queues",
+      "icon": "aws.simple-queue-service",
+      "note": "Queues that buffer fulfilment work (stock, labels, notifications) so spikes and failures do not lose orders."
+    },
+    {
+      "id": "app-lambda",
+      "label": "Fulfilment Lambda functions",
+      "icon": "aws.lambda",
+      "note": "Small pieces of code that reserve stock, create shipping labels, send pick lists to the warehouse and trigger notifications, running only when needed."
+    },
+    {
+      "id": "app-ses",
+      "label": "Amazon SES",
+      "icon": "aws.simple-email-service",
+      "note": "Sends order confirmation and shipping emails to customers."
+    },
+    {
+      "id": "app-sns",
+      "label": "Amazon SNS",
+      "icon": "aws.simple-notification-service",
+      "note": "Sends SMS order notifications to customers who opted in."
+    },
+    {
+      "id": "app-s3-lake",
+      "label": "S3 analytics data lake",
+      "icon": "aws.simple-storage-service-bucket",
+      "note": "Stores daily order and sales data exported from the database so reporting does not load the live system."
+    },
+    {
+      "id": "app-athena",
+      "label": "Athena",
+      "icon": "aws.athena",
+      "note": "Runs SQL queries directly on the data lake files, with no servers to manage, to prepare the daily sales figures."
+    },
+    {
+      "id": "app-quick",
+      "label": "Amazon Quick (QuickSight) reports",
+      "icon": "aws.quick",
+      "note": "Dashboard tool where business analysts open the daily sales report."
+    },
+    {
+      "id": "app-codepipeline",
+      "label": "CodePipeline CI/CD",
+      "icon": "aws.codepipeline",
+      "note": "Automates build, test and deployment of the services and the infrastructure-as-code templates (CloudFormation or CDK) to production."
+    },
+    {
+      "id": "app-cloudwatch",
+      "label": "CloudWatch monitoring",
+      "icon": "aws.cloudwatch",
+      "note": "Collects metrics, logs and alarms for the workload so the team is alerted about slow or failing services."
+    },
+    {
+      "id": "app-backup",
+      "label": "AWS Backup",
+      "icon": "aws.backup",
+      "note": "Takes scheduled, policy-based backups of the database and storage to support recovery."
+    },
+    {
+      "id": "app-cloudtrail-bucket",
+      "label": "Log archive S3 bucket",
+      "icon": "aws.simple-storage-service-bucket",
+      "note": "Long-term, tamper-resistant storage for workload logs and audit trails, kept in the separate log archive account."
+    },
+    {
+      "id": "app-ecs-dr",
+      "label": "Order services on ECS Fargate (DR)",
+      "icon": "aws.fargate",
+      "note": "Minimal standby copy of the order services in Frankfurt, scaled up only when the platform fails over."
+    },
+    {
+      "id": "app-aurora-dr",
+      "label": "Aurora Global Database replica (DR)",
+      "icon": "aws.aurora",
+      "note": "Continuously updated read-only copy of the order database in Frankfurt that can be promoted to meet the 15-minute data-loss target."
+    }
+  ],
+  "groups": [
+    {
+      "id": "org-root",
+      "label": "Contoso AWS Organization",
+      "provider": "aws",
+      "kind": "organization",
+      "children": [
+        "acct-mgmt",
+        "ou-security",
+        "ou-infra",
+        "ou-workloads"
+      ]
+    },
+    {
+      "id": "acct-mgmt",
+      "label": "Management account",
+      "provider": "aws",
+      "kind": "account",
+      "children": [
+        "sec-identity-center",
+        "sec-scp",
+        "sec-cloudtrail"
+      ]
+    },
+    {
+      "id": "ou-security",
+      "label": "Security OU",
+      "provider": "aws",
+      "kind": "ou",
+      "children": [
+        "acct-security",
+        "acct-logarchive"
+      ]
+    },
+    {
+      "id": "acct-security",
+      "label": "Security tooling account",
+      "provider": "aws",
+      "kind": "account",
+      "children": [
+        "sec-guardduty",
+        "sec-security-hub",
+        "sec-config"
+      ]
+    },
+    {
+      "id": "acct-logarchive",
+      "label": "Log archive account",
+      "provider": "aws",
+      "kind": "account",
+      "children": [
+        "app-cloudtrail-bucket"
+      ]
+    },
+    {
+      "id": "ou-infra",
+      "label": "Infrastructure OU",
+      "provider": "aws",
+      "kind": "ou",
+      "children": [
+        "acct-network"
+      ]
+    },
+    {
+      "id": "acct-network",
+      "label": "Shared network account",
+      "provider": "aws",
+      "kind": "account",
+      "children": [
+        "net-vpc-egress",
+        "net-transit-gateway",
+        "net-direct-connect",
+        "net-dx-gateway",
+        "net-dr-transit-gateway"
+      ]
+    },
+    {
+      "id": "net-vpc-egress",
+      "label": "Egress VPC 10.10.0.0/16",
+      "provider": "aws",
+      "kind": "vpc",
+      "children": [
+        "net-network-firewall",
+        "net-nat"
+      ]
+    },
+    {
+      "id": "ou-workloads",
+      "label": "Workloads OU",
+      "provider": "aws",
+      "kind": "ou",
+      "children": [
+        "acct-prod"
+      ]
+    },
+    {
+      "id": "acct-prod",
+      "label": "Production account",
+      "provider": "aws",
+      "kind": "account",
+      "children": [
+        "region-prod",
+        "region-dr",
+        "sec-kms",
+        "sec-secrets-manager",
+        "sec-task-role",
+        "sec-cognito",
+        "app-apigw",
+        "app-s3-static",
+        "app-sqs",
+        "app-lambda",
+        "app-ses",
+        "app-sns",
+        "app-s3-lake",
+        "app-athena",
+        "app-quick",
+        "app-codepipeline",
+        "app-cloudwatch",
+        "app-backup"
+      ]
+    },
+    {
+      "id": "region-prod",
+      "label": "eu-west-1 Ireland (primary)",
+      "provider": "aws",
+      "kind": "region",
+      "children": [
+        "vpc-prod",
+        "app-eventbridge"
+      ]
+    },
+    {
+      "id": "vpc-prod",
+      "label": "Production VPC 10.20.0.0/16",
+      "provider": "aws",
+      "kind": "vpc",
+      "children": [
+        "net-snet-public",
+        "net-vpc-endpoints",
+        "app-ecs",
+        "app-aurora",
+        "app-opensearch"
+      ]
+    },
+    {
+      "id": "net-snet-public",
+      "label": "Public subnets (2 AZs)",
+      "provider": "aws",
+      "kind": "subnet-public",
+      "children": [
+        "net-alb"
+      ]
+    },
+    {
+      "id": "region-dr",
+      "label": "eu-central-1 Frankfurt (DR)",
+      "provider": "aws",
+      "kind": "region",
+      "children": [
+        "vpc-dr",
+        "sec-kms-dr"
+      ]
+    },
+    {
+      "id": "vpc-dr",
+      "label": "DR VPC 10.30.0.0/16",
+      "provider": "aws",
+      "kind": "vpc",
+      "children": [
+        "net-dr-alb",
+        "app-ecs-dr",
+        "app-aurora-dr"
+      ]
+    },
+    {
+      "id": "onprem-dc",
+      "label": "Contoso warehouse datacenter",
+      "provider": "onprem",
+      "kind": "datacenter",
+      "children": [
+        "net-onprem-router",
+        "net-onprem-wms"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "net-e-users-waf",
+      "from": "net-users",
+      "to": "net-waf",
+      "label": "HTTPS 443"
+    },
+    {
+      "id": "net-e-users-route53",
+      "from": "net-users",
+      "to": "net-route53",
+      "label": "DNS lookup",
+      "style": "dashed"
+    },
+    {
+      "id": "net-e-internet-waf",
+      "from": "net-internet",
+      "to": "net-waf",
+      "label": "Payment webhooks HTTPS 443"
+    },
+    {
+      "id": "net-e-waf-cloudfront",
+      "from": "net-waf",
+      "to": "net-cloudfront",
+      "label": "Filtered requests"
+    },
+    {
+      "id": "net-e-route53-cloudfront",
+      "from": "net-route53",
+      "to": "net-cloudfront",
+      "label": "Alias record"
+    },
+    {
+      "id": "net-e-route53-dralb",
+      "from": "net-route53",
+      "to": "net-dr-alb",
+      "label": "Failover record on health check",
+      "style": "dashed"
+    },
+    {
+      "id": "net-e-cloudfront-alb",
+      "from": "net-cloudfront",
+      "to": "net-alb",
+      "label": "HTTPS 443 origin"
+    },
+    {
+      "id": "net-e-alb-ecs",
+      "from": "net-alb",
+      "to": "app-ecs",
+      "label": "HTTP 8080"
+    },
+    {
+      "id": "net-e-endpoints-kms",
+      "from": "net-vpc-endpoints",
+      "to": "sec-kms",
+      "label": "Private KMS access"
+    },
+    {
+      "id": "net-e-tgw-nfw",
+      "from": "net-transit-gateway",
+      "to": "net-network-firewall",
+      "label": "Egress traffic to inspect"
+    },
+    {
+      "id": "net-e-nfw-nat",
+      "from": "net-network-firewall",
+      "to": "net-nat",
+      "label": "Allowed outbound traffic"
+    },
+    {
+      "id": "net-e-nat-internet",
+      "from": "net-nat",
+      "to": "net-internet",
+      "label": "Payment API calls HTTPS 443"
+    },
+    {
+      "id": "net-e-wms-router",
+      "from": "net-onprem-wms",
+      "to": "net-onprem-router",
+      "label": "Datacenter LAN"
+    },
+    {
+      "id": "net-e-router-dx",
+      "from": "net-onprem-router",
+      "to": "net-direct-connect",
+      "label": "Private Direct Connect"
+    },
+    {
+      "id": "net-e-dx-dxgw",
+      "from": "net-direct-connect",
+      "to": "net-dx-gateway",
+      "label": "Private virtual interface"
+    },
+    {
+      "id": "net-e-dxgw-tgw",
+      "from": "net-dx-gateway",
+      "to": "net-transit-gateway",
+      "label": "Pick lists and stock data"
+    },
+    {
+      "id": "net-e-dxgw-drtgw",
+      "from": "net-dx-gateway",
+      "to": "net-dr-transit-gateway",
+      "label": "Standby DR route",
+      "style": "dashed"
+    },
+    {
+      "id": "net-e-tgw-drtgw",
+      "from": "net-transit-gateway",
+      "to": "net-dr-transit-gateway",
+      "label": "Inter-region peering",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-idp-identity-center",
+      "from": "sec-corporate-idp",
+      "to": "sec-identity-center",
+      "label": "SAML federation and SCIM user sync"
+    },
+    {
+      "id": "sec-e-identity-center-role",
+      "from": "sec-identity-center",
+      "to": "sec-task-role",
+      "label": "Staff assume roles via SSO",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-scp-prod",
+      "from": "sec-scp",
+      "to": "sec-cloudtrail",
+      "label": "Guardrails protect audit trail",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-users-cognito",
+      "from": "net-users",
+      "to": "sec-cognito",
+      "label": "Customer sign-in (OIDC)"
+    },
+    {
+      "id": "sec-e-internet-waf",
+      "from": "net-internet",
+      "to": "sec-waf",
+      "label": "HTTPS requests"
+    },
+    {
+      "id": "sec-e-waf-alb",
+      "from": "sec-waf",
+      "to": "net-alb",
+      "label": "Inspected traffic"
+    },
+    {
+      "id": "sec-e-shield-alb",
+      "from": "sec-shield",
+      "to": "net-alb",
+      "label": "DDoS protection",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-role-secrets",
+      "from": "sec-task-role",
+      "to": "sec-secrets-manager",
+      "label": "Reads secrets",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-secrets-kms",
+      "from": "sec-secrets-manager",
+      "to": "sec-kms",
+      "label": "Encrypts secrets",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-kms-aurora",
+      "from": "sec-kms",
+      "to": "app-aurora",
+      "label": "Encrypts data at rest",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-kms-replica",
+      "from": "sec-kms",
+      "to": "sec-kms-dr",
+      "label": "Multi-Region key replication",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-trail-bucket",
+      "from": "sec-cloudtrail",
+      "to": "app-cloudtrail-bucket",
+      "label": "Delivers audit logs",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-config-hub",
+      "from": "sec-config",
+      "to": "sec-security-hub",
+      "label": "Compliance findings",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-guardduty-hub",
+      "from": "sec-guardduty",
+      "to": "sec-security-hub",
+      "label": "Threat findings",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-cw-logbucket",
+      "from": "app-cloudwatch",
+      "to": "app-cloudtrail-bucket",
+      "label": "Log export",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-apigw-alb",
+      "from": "app-apigw",
+      "to": "net-alb",
+      "label": "HTTPS 443 via VPC link"
+    },
+    {
+      "id": "app-e-ecs-aurora",
+      "from": "app-ecs",
+      "to": "app-aurora",
+      "label": "PostgreSQL 5432"
+    },
+    {
+      "id": "app-e-ecs-search",
+      "from": "app-ecs",
+      "to": "app-opensearch",
+      "label": "HTTPS 443 catalog search and indexing"
+    },
+    {
+      "id": "app-e-ecs-events",
+      "from": "app-ecs",
+      "to": "app-eventbridge",
+      "label": "Order and payment events"
+    },
+    {
+      "id": "app-e-events-sqs",
+      "from": "app-eventbridge",
+      "to": "app-sqs",
+      "label": "Routes events to queues"
+    },
+    {
+      "id": "app-e-sqs-lambda",
+      "from": "app-sqs",
+      "to": "app-lambda",
+      "label": "Triggers fulfilment"
+    },
+    {
+      "id": "app-e-lambda-ses",
+      "from": "app-lambda",
+      "to": "app-ses",
+      "label": "Email notifications"
+    },
+    {
+      "id": "app-e-lambda-sns",
+      "from": "app-lambda",
+      "to": "app-sns",
+      "label": "SMS notifications"
+    },
+    {
+      "id": "app-e-lambda-wms",
+      "from": "app-lambda",
+      "to": "net-onprem-wms",
+      "label": "Pick lists over Direct Connect"
+    },
+    {
+      "id": "app-e-aurora-lake",
+      "from": "app-aurora",
+      "to": "app-s3-lake",
+      "label": "Daily export",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-lake-athena",
+      "from": "app-athena",
+      "to": "app-s3-lake",
+      "label": "SQL queries on data lake"
+    },
+    {
+      "id": "app-e-quick-athena",
+      "from": "app-quick",
+      "to": "app-athena",
+      "label": "Report queries"
+    },
+    {
+      "id": "app-e-aurora-dr",
+      "from": "app-aurora",
+      "to": "app-aurora-dr",
+      "label": "Cross-region replication",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-pipe-ecs",
+      "from": "app-codepipeline",
+      "to": "app-ecs",
+      "label": "Deploys containers and IaC",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-pipe-ecs-dr",
+      "from": "app-codepipeline",
+      "to": "app-ecs-dr",
+      "label": "Deploys to DR",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-ecs-cw",
+      "from": "app-ecs",
+      "to": "app-cloudwatch",
+      "label": "Metrics and logs",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-backup-aurora",
+      "from": "app-backup",
+      "to": "app-aurora",
+      "label": "Scheduled backups",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-ecs-kms",
+      "from": "app-aurora",
+      "to": "sec-kms",
+      "label": "Encryption keys",
+      "style": "dashed"
+    },
+    {
+      "id": "wire-e-ecs-task-role",
+      "from": "app-ecs",
+      "to": "sec-task-role",
+      "label": "Assumes task role",
+      "style": "dashed"
+    },
+    {
+      "id": "wire-e-apigw-cognito",
+      "from": "app-apigw",
+      "to": "sec-cognito",
+      "label": "Validates customer tokens",
+      "style": "dashed"
+    },
+    {
+      "id": "wire-e-cloudfront-apigw",
+      "from": "net-cloudfront",
+      "to": "app-apigw",
+      "label": "HTTPS 443 API requests"
+    },
+    {
+      "id": "wire-e-cloudfront-s3",
+      "from": "net-cloudfront",
+      "to": "app-s3-static",
+      "label": "Static web assets"
+    },
+    {
+      "id": "wire-e-dr-alb-ecs-dr",
+      "from": "net-dr-alb",
+      "to": "app-ecs-dr",
+      "label": "HTTP 8080 (standby)",
+      "style": "dashed"
+    },
+    {
+      "id": "wire-e-ecs-dr-aurora-dr",
+      "from": "app-ecs-dr",
+      "to": "app-aurora-dr",
+      "label": "PostgreSQL 5432 (standby)",
+      "style": "dashed"
+    },
+    {
+      "id": "wire-e-lambda-tgw",
+      "from": "app-lambda",
+      "to": "net-transit-gateway",
+      "label": "Pick lists to warehouse via hub"
+    },
+    {
+      "id": "wire-e-ecs-tgw",
+      "from": "app-ecs",
+      "to": "net-transit-gateway",
+      "label": "Payment API calls via egress inspection"
+    },
+    {
+      "id": "wire-e-users-quick",
+      "from": "net-users",
+      "to": "app-quick",
+      "label": "HTTPS 443 daily sales report"
+    }
+  ],
+  "assumptions": [
+    "Wiring: net-transit-gateway -> app-ecs (private routing of pick lists and outbound payment calls through the hub)",
+    "Wiring: net-dr-alb -> DR order services (standby entry point for failover)",
+    "A single Direct Connect line with a Direct Connect gateway serves both regions; a second line or a VPN backup is not drawn.",
+    "The shared network account holds an egress VPC (10.10.0.0/16) with Network Firewall and a NAT gateway; the internet gateway is not drawn separately.",
+    "WAF is attached to CloudFront at the edge; a second WAF on the ALB is not drawn.",
+    "Address ranges 10.10.0.0/16, 10.20.0.0/16 and 10.30.0.0/16 are assumed free of overlap with the datacenter.",
+    "Omitted for budget: AWS Shield Advanced (Shield Standard protects CloudFront and Route 53 by default)",
+    "DR is warm standby: only the DR hub and entry point are drawn as network counterparts.",
+    "no official icon: company identity provider (external SAML/OIDC provider, shown with a neutral security shape).",
+    "approximate icon: KMS multi-Region replica key shown with the AWS Key Management Service icon.",
+    "The company identity provider is external and federated to IAM Identity Center with SAML and SCIM; staff MFA is enforced there.",
+    "AWS WAF and Shield Advanced are drawn here at top level because the skeleton does not promise them to network-topology.",
+    "Wiring: sec-task-role -> app-ecs (identity assumed by the order services)",
+    "Wiring: sec-cognito -> app-ecs (customer tokens validated by the order services)",
+    "Wiring: sec-guardduty -> log archive and workload accounts (member accounts report findings)",
+    "Warm standby DR: only the KMS key replica is drawn as the security counterpart; Secrets Manager replicates secrets to Frankfurt as a setting, not drawn separately.",
+    "Omitted for budget: Macie, Inspector, Amazon Detective, IAM Access Analyzer.",
+    "Node budget exceeded to cover: the log archive bucket promised by the skeleton (19 nodes in total)",
+    "Wiring: app-s3-static -> CloudFront content delivery network (static web assets served to customers)",
+    "Wiring: app-apigw -> CloudFront and WAF (inspected inbound API traffic)",
+    "Wiring: net-alb -> app-ecs (traffic to order services; the load balancer owner draws it)",
+    "Wiring: app-apigw -> sec-cognito (customer token check)",
+    "Wiring: payment provider webhooks from the internet -> app-apigw (payment confirmation)",
+    "The payment provider is an external SaaS with a hosted payment page, so card data never reaches the platform.",
+    "Amazon Quick is the current name of QuickSight and is shown with the aws.quick icon.",
+    "Omitted for budget: Glue ETL jobs, S3 cross-region replica bucket, ECR registry, standby Lambda and OpenSearch in DR",
+    "DR is pilot-light: standby containers are scaled to minimum and the Aurora replica is promoted at failover.",
+    "Static assets and the data lake are replicated to Frankfurt with S3 cross-region replication, not drawn as separate nodes.",
+    "The review assumes the 2-hour recovery time and 15-minute data-loss limit apply to ordering and fulfilment, and that the daily sales report may stay unavailable during a failover.",
+    "The review assumes the daily export to the S3 analytics data lake and the Athena and Quick reports are only needed in the primary region unless the client says otherwise."
+  ],
+  "risks": [
+    "One Direct Connect line is a single point of failure for the warehouse link, which could delay pick lists.",
+    "Region failover depends on DNS health checks, so clients with cached records may take minutes to switch.",
+    "The single egress path means the Network Firewall and NAT gateway outage would block payment API calls.",
+    "If the company identity provider is unavailable, staff cannot sign in; break-glass administrator access in the management account must be set up and tested.",
+    "If the KMS replica key or its policy is missing in Frankfurt, replicated data cannot be read during failover and the 2-hour RTO is missed.",
+    "Cognito is a Regional service; customer sign-in in the DR region needs a separately prepared user pool and a plan for syncing users.",
+    "Search and event routing are not drawn in the DR region, so after failover search and fulfilment must be rebuilt or reindexed, which could stress the 2-hour recovery time.",
+    "Sale-day peaks can exceed Fargate scaling speed or database connections if not load tested.",
+    "Cross-region replication lag could exceed the 15-minute data-loss target during heavy load.",
+    "Needs compute-data: only the order services and the database exist in Frankfurt. OpenSearch catalog search, EventBridge, the SQS queues, the fulfilment Lambda functions, SES and SNS are not there, so after a failover customers cannot search and no confirmations, labels or pick lists are produced until these are rebuilt. Standby copies of these services, or a tested rebuild script, would protect the 2-hour recovery time.",
+    "Needs identity-security: Amazon Cognito holds the customer accounts in eu-west-1 only, so customers cannot sign in during a failover unless a user pool in Frankfurt is kept in sync within the 15-minute data-loss limit.",
+    "Needs network-topology: the warehouse link relies on one AWS Direct Connect line, and payment calls rely on one Network Firewall and NAT gateway path. The same single line serves the Frankfurt standby, so a line outage stops pick lists in either region. A second line or a VPN backup, and a firewall and NAT gateway per availability zone, would reduce this.",
+    "Needs compute-data: AWS Backup is drawn only for Aurora, with no cross-region copy and no coverage of OpenSearch or the S3 buckets. Replication copies mistakes and deletions to Frankfurt as well, so the requirement to restore data after an error or attack is only partly met.",
+    "Needs compute-data: CloudWatch is drawn for the primary region only, with no alarm destination such as an on-call notification. Nobody is told when the order services, queues or the failover health checks fail, and the DR region has no monitoring of its own.",
+    "Needs compute-data: the fulfilment Lambda functions send pick lists to the warehouse over Direct Connect, but they are not placed inside the production VPC. Functions outside the VPC cannot use the private line, so the warehouse use case is not reliably served until they are VPC-attached.",
+    "The diagram shows two different front doors. AWS WAF is drawn twice (once from the network side and once from the security side), Shield Advanced is drawn although the network design omits it for budget, and payment webhooks enter both through CloudFront and through API Gateway. The architect should settle one entry path so the report is consistent and the cost of Shield Advanced is a conscious choice.",
+    "Orders in flight during a failover can be lost or processed twice, because EventBridge and the SQS queues are not replicated. Making the fulfilment steps safe to repeat and reconciling orders against the database after failover would reduce this."
+  ],
+  "openQuestions": [
+    "Which address ranges does the warehouse datacenter use, so they do not overlap with the AWS ranges?",
+    "Is a backup path (second Direct Connect location or Site-to-Site VPN) required for the warehouse link?",
+    "Which payment provider IP ranges or domain names should the firewall allow for webhooks and API calls?",
+    "Which identity provider does Contoso use, and does it support SCIM for automatic user provisioning?",
+    "Do customers need social or passkey sign-in, and must the DR region keep customer accounts in sync within the 15-minute RPO?",
+    "Which regulations apply (for example GDPR and PCI DSS for the payment flow), and what log retention period is required?",
+    "Should search and fulfilment also run in the DR region, or is reindexing after failover acceptable within the 2-hour target?",
+    "Which SMS and email volumes and countries are expected, so SES and SNS limits can be requested?",
+    "Who runs the platform day to day (Contoso team or a managed provider), is 24x7 on-call needed on sale days, and who decides to trigger a failover? Without this the 2-hour recovery time cannot be planned.",
+    "Is failover automatic through the Route 53 health checks or a manual decision, and how often should it be rehearsed?",
+    "Are separate test and pre-production environments required? Only one production pipeline is drawn, so changes would go to production without a rehearsal stage.",
+    "Is it acceptable to lose or re-send orders that were mid-fulfilment at the moment of a failover, or must they be recovered exactly?",
+    "Must the daily sales report be available during a failover, or can it wait for the primary region to return?",
+    "Is the additional fixed cost of AWS Shield Advanced and the warm standby in Frankfurt within budget, given the 2,000 requests per second peaks?"
+  ],
+  "securityNotes": [
+    "Customer traffic is filtered by WAF at the edge, and only CloudFront should reach the load balancer.",
+    "Outbound internet traffic passes the Network Firewall, so only approved destinations are reachable.",
+    "The warehouse link is a private line and does not cross the public internet.",
+    "VPC endpoints keep traffic to AWS services such as KMS on the AWS network.",
+    "Staff reach AWS only through IAM Identity Center with SSO and MFA from the company provider; permission sets give least privilege per account, and no long-lived IAM user keys are created.",
+    "Workloads use IAM task roles; secrets (payment provider credentials, database passwords) are read from Secrets Manager and encrypted with customer-managed KMS keys.",
+    "The platform never stores card numbers: payment is handled by the third-party provider, which keeps the platform largely out of PCI DSS card-data scope, though the redirect or hosted fields integration still needs review.",
+    "Service control policies block disabling CloudTrail, GuardDuty and Config, restrict use to eu-west-1 and eu-central-1 for EU data residency, and deny leaving the organization.",
+    "CloudTrail and Config logs go to the log archive account with object lock and KMS encryption, so workload administrators cannot alter them; GuardDuty and Security Hub are administered from the security tooling account.",
+    "Customer data is personal data under GDPR: encryption, access logging and the two EU regions support residency; deletion and retention rules still need to be defined.",
+    "KMS key policies separate key administrators from key users, and key use is recorded in CloudTrail.",
+    "Order services, database and search run in private subnets and are reachable only through the load balancer and API Gateway.",
+    "Database, buckets and queues are encrypted with customer-managed keys.",
+    "The platform stores no card numbers; payment confirmations arrive as signed webhooks to be verified.",
+    "The Direct Connect link is private but not encrypted by default. If the warehouse data (pick lists with customer addresses) must be encrypted in transit, an encryption layer on the link should be considered."
+  ],
+  "costNotes": [
+    "Transit Gateway attachments, Network Firewall, NAT gateways and load balancers are billed per hour whether or not traffic flows.",
+    "Direct Connect has a fixed port fee plus data transfer charges.",
+    "CloudFront and WAF costs grow with request volume, which peaks on sale days.",
+    "The DR hub and load balancer add standby costs that run continuously.",
+    "GuardDuty is billed by the volume of logs and events analysed, so busy sale days raise the cost.",
+    "Shield Advanced carries a fixed monthly subscription plus data-transfer charges; WAF is billed per rule set and per request inspected.",
+    "Cognito is billed by monthly active customers, so the 500,000 customer base is the main driver.",
+    "KMS is billed per key and per request; Secrets Manager per secret and per API call; CloudTrail and Config by events and configuration items recorded.",
+    "Fargate tasks, Aurora instances and the OpenSearch cluster are billed while they run, and are the main running costs.",
+    "The DR replica database and standby tasks add a standing cost even when unused.",
+    "Lambda, SQS, SES, SNS and Athena are billed by usage and stay small outside sale days.",
+    "The steadiest costs are always-on components billed per hour: Network Firewall, NAT gateway, Transit Gateways in both regions, load balancers, the Direct Connect port, the Aurora instances including the Frankfurt replica, and the OpenSearch cluster.",
+    "Cognito (per monthly active customer) and CloudFront, WAF and Shield Advanced (per request and a fixed subscription) scale with the 500,000 customers and sale-day traffic.",
+    "Data transfer is a hidden driver: cross-region replication to Frankfurt, traffic through the Transit Gateway and NAT gateway, and Direct Connect transfer are all billed per gigabyte.",
+    "Log volume from CloudTrail, Config, GuardDuty and CloudWatch across all accounts grows with traffic and retention; a retention policy and log filtering would lower it.",
+    "Adding the missing standby search, messaging and monitoring in Frankfurt would raise the standing cost; rebuilding them only at failover is cheaper but lengthens recovery."
+  ]
+}

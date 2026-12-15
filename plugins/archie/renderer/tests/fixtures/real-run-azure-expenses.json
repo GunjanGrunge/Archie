@@ -1,0 +1,892 @@
+{
+  "schemaVersion": 1,
+  "title": "Contoso Expense Management on Azure",
+  "summary": "Azure expense management platform for about 5,000 employees in West Europe with a North Europe warm standby, Entra ID single sign-on and MFA, and a site-to-site VPN to the on-premises ERP.",
+  "requirements": [
+    "employees submit expense claims through a web app and a mobile app (about 5,000 users)",
+    "managers approve claims",
+    "finance exports approved claims to the existing on-premises ERP over a site-to-site VPN",
+    "receipt images are stored securely and checked for fraud",
+    "sign-in uses company Entra ID with single sign-on and MFA",
+    "one primary region West Europe with a documented backup region",
+    "central monitoring and alerts",
+    "secrets in Key Vault",
+    "delivery through CI/CD"
+  ],
+  "useCases": [
+    "An employee submits a claim with a receipt photo",
+    "A manager approves or rejects a claim",
+    "Finance exports approved claims to the ERP",
+    "An administrator monitors platform health"
+  ],
+  "nodes": [
+    {
+      "id": "net-users",
+      "label": "Employees, managers and finance",
+      "icon": "generic.user",
+      "note": "About 5,000 employees, managers and finance staff who use the web and mobile apps to submit, approve and export expense claims."
+    },
+    {
+      "id": "net-internet",
+      "label": "Internet",
+      "icon": "generic.internet",
+      "note": "The public internet, over which users reach the apps and the application reaches outside services."
+    },
+    {
+      "id": "net-front-door",
+      "label": "Azure Front Door with WAF",
+      "icon": "azure.front-door-and-cdn-profile",
+      "note": "The single public entry point for the web and mobile apps; its web application firewall (WAF) filters common attacks before traffic reaches the app."
+    },
+    {
+      "id": "net-ddos",
+      "label": "DDoS protection plan",
+      "icon": "azure.ddos-protection-plan",
+      "note": "Protects the public addresses in the networks against flooding attacks that try to make the app unavailable."
+    },
+    {
+      "id": "net-firewall",
+      "label": "Azure Firewall",
+      "icon": "azure.firewall",
+      "note": "The central checkpoint in the hub network (the network all other networks connect through) that inspects outbound and datacenter-bound traffic."
+    },
+    {
+      "id": "net-vpn-gateway",
+      "label": "Azure VPN gateway",
+      "icon": "azure.virtual-network-gateway",
+      "note": "Ends the encrypted site-to-site tunnel from the datacenter so finance exports can reach the ERP privately."
+    },
+    {
+      "id": "net-onprem-vpn",
+      "label": "Datacenter VPN device",
+      "icon": "onprem.firewall",
+      "note": "The datacenter's firewall or router that ends the VPN tunnel on the on-premises side."
+    },
+    {
+      "id": "net-private-dns",
+      "label": "Private DNS zones",
+      "icon": "azure.dns-zone",
+      "note": "Resolves service names to private addresses so the app reaches its database and storage over the private network only."
+    },
+    {
+      "id": "net-private-endpoint",
+      "label": "Private endpoints",
+      "icon": "azure.private-endpoint",
+      "note": "Gives the database and storage private addresses inside the application network so they are not reachable from the internet."
+    },
+    {
+      "id": "net-dr-vpn-gateway",
+      "label": "Backup region VPN gateway",
+      "icon": "azure.virtual-network-gateway",
+      "note": "Standby tunnel end in North Europe so the ERP link can be used if West Europe fails."
+    },
+    {
+      "id": "net-dr-firewall",
+      "label": "Backup region Azure Firewall",
+      "icon": "azure.firewall",
+      "note": "Warm-standby checkpoint that inspects traffic in the backup region when it takes over."
+    },
+    {
+      "id": "net-dr-private-endpoint",
+      "label": "Backup region private endpoints",
+      "icon": "azure.private-endpoint",
+      "note": "Gives the standby SQL replica and receipt storage replica private addresses in North Europe so they are not reachable from the internet."
+    },
+    {
+      "id": "sec-entra-id",
+      "label": "Microsoft Entra ID (SSO and MFA)",
+      "icon": "generic.security",
+      "note": "Contoso's company directory: single sign-on (one login for all apps) and multi-factor authentication for employees, managers, finance and administrators, enforced by Conditional Access rules."
+    },
+    {
+      "id": "sec-pim",
+      "label": "Privileged Identity Management",
+      "icon": "azure.entra-privleged-identity-management",
+      "note": "Gives administrators powerful roles only for a limited time after approval, so no one holds permanent admin rights."
+    },
+    {
+      "id": "sec-managed-identity",
+      "label": "Managed identity",
+      "icon": "azure.entra-managed-identity",
+      "note": "An account Azure creates for the web app and API so they reach Key Vault, SQL and storage without any stored password."
+    },
+    {
+      "id": "sec-key-vault",
+      "label": "Key Vault",
+      "icon": "azure.key-vault",
+      "note": "Holds application secrets, certificates and encryption keys for receipts and data, and logs every access."
+    },
+    {
+      "id": "sec-policy",
+      "label": "Azure Policy",
+      "icon": "azure.policy",
+      "note": "Guardrails at the tenant root that enforce EU regions only, required tags, encryption and diagnostic logging on every subscription."
+    },
+    {
+      "id": "sec-defender",
+      "label": "Microsoft Defender for Cloud",
+      "icon": "azure.defender-for-cloud",
+      "note": "Checks the platform against security best practice and detects threats on the app, database, storage and Key Vault."
+    },
+    {
+      "id": "sec-sentinel",
+      "label": "Microsoft Sentinel",
+      "icon": "azure.sentinel",
+      "note": "The security team's central log analysis (SIEM) that correlates sign-in, audit and Defender alerts and raises incidents."
+    },
+    {
+      "id": "sec-key-vault-dr",
+      "label": "Key Vault (backup region)",
+      "icon": "azure.key-vault",
+      "note": "Warm standby copy of secrets and keys in North Europe so the standby environment can start without waiting for a restore."
+    },
+    {
+      "id": "app-web-api",
+      "label": "App Service web app and API",
+      "icon": "azure.app-service",
+      "note": "Hosts the expense web app and the API used by the mobile app, where employees submit claims and managers approve them, without anyone managing servers."
+    },
+    {
+      "id": "app-sql",
+      "label": "Azure SQL Database",
+      "icon": "azure.sql-database",
+      "note": "Stores claims, approvals and audit data in a managed relational database that the cloud patches and backs up."
+    },
+    {
+      "id": "app-receipts",
+      "label": "Receipt blob storage",
+      "icon": "azure.storage-account",
+      "note": "Holds receipt photos as encrypted blobs (files) in a private storage account in West Europe."
+    },
+    {
+      "id": "app-servicebus",
+      "label": "Service Bus queue",
+      "icon": "azure.service-bus",
+      "note": "Queues a message for each new receipt so the fraud check runs in the background and claim submission stays fast."
+    },
+    {
+      "id": "app-fraud-check",
+      "label": "Receipt fraud check",
+      "icon": "azure.function-app",
+      "note": "A serverless function that reads each receipt and flags suspicious ones (duplicates, altered images) for manager and finance review."
+    },
+    {
+      "id": "app-export-func",
+      "label": "ERP export job",
+      "icon": "azure.function-app",
+      "note": "A scheduled or finance-triggered function that sends approved claims to the on-premises ERP."
+    },
+    {
+      "id": "app-monitor",
+      "label": "Azure Monitor and Log Analytics",
+      "icon": "azure.monitor",
+      "note": "Collects logs, metrics and alerts from the application so administrators can see platform health in one place."
+    },
+    {
+      "id": "app-backup",
+      "label": "Backup Vault",
+      "icon": "azure.backup-vault",
+      "note": "Keeps protected copies of receipt blobs so they can be restored after deletion or corruption."
+    },
+    {
+      "id": "app-cicd",
+      "label": "CI/CD pipeline",
+      "icon": "azure.devops",
+      "note": "Builds, tests and deploys the application automatically to the primary and backup regions."
+    },
+    {
+      "id": "app-erp",
+      "label": "On-premises ERP",
+      "icon": "onprem.server",
+      "note": "The existing Contoso finance system that receives approved expense claims."
+    },
+    {
+      "id": "app-web-dr",
+      "label": "Standby web app and API (North Europe)",
+      "icon": "azure.app-service",
+      "note": "A warm standby copy of the web app and API, deployed and ready so the service can resume quickly if West Europe fails."
+    },
+    {
+      "id": "app-sql-dr",
+      "label": "SQL geo-replica (North Europe)",
+      "icon": "azure.sql-database",
+      "note": "A continuously updated read-only copy of the claims database, promoted to primary during a failover."
+    },
+    {
+      "id": "app-receipts-dr",
+      "label": "Receipt storage replica (North Europe)",
+      "icon": "azure.storage-account",
+      "note": "A replicated copy of the receipt images so they remain available in the backup region."
+    },
+    {
+      "id": "app-export-func-dr",
+      "label": "Standby ERP export job (North Europe)",
+      "icon": "azure.function-app",
+      "note": "A standby copy of the export function so finance can still send approved claims to the ERP after a failover."
+    },
+    {
+      "id": "app-servicebus-dr",
+      "label": "Standby Service Bus queue (North Europe)",
+      "icon": "azure.service-bus",
+      "note": "A standby queue in the backup region that takes the receipt messages after a failover."
+    },
+    {
+      "id": "app-fraud-check-dr",
+      "label": "Standby receipt fraud check (North Europe)",
+      "icon": "azure.function-app",
+      "note": "A standby copy of the fraud check function so receipts keep being checked after a failover."
+    },
+    {
+      "id": "app-alerts",
+      "label": "Alert rules and action group",
+      "icon": "azure.alert",
+      "note": "Alert rules watch the monitoring data and an action group notifies the administrators by email or message when something is unhealthy."
+    }
+  ],
+  "groups": [
+    {
+      "id": "tenant",
+      "label": "Contoso Entra tenant and root management group",
+      "provider": "azure",
+      "kind": "tenant",
+      "children": [
+        "sub-connectivity",
+        "sub-app",
+        "sub-dr",
+        "sec-entra-id",
+        "sec-pim",
+        "sec-policy"
+      ]
+    },
+    {
+      "id": "sub-connectivity",
+      "label": "Connectivity subscription (West Europe)",
+      "provider": "azure",
+      "kind": "subscription",
+      "children": [
+        "vnet-hub"
+      ]
+    },
+    {
+      "id": "vnet-hub",
+      "label": "Hub VNet 10.0.0.0/16",
+      "provider": "azure",
+      "kind": "vnet",
+      "children": [
+        "net-snet-firewall",
+        "net-snet-gateway",
+        "net-private-dns",
+        "net-ddos"
+      ]
+    },
+    {
+      "id": "net-snet-firewall",
+      "label": "AzureFirewallSubnet",
+      "provider": "azure",
+      "kind": "subnet",
+      "children": [
+        "net-firewall"
+      ]
+    },
+    {
+      "id": "net-snet-gateway",
+      "label": "GatewaySubnet",
+      "provider": "azure",
+      "kind": "subnet",
+      "children": [
+        "net-vpn-gateway"
+      ]
+    },
+    {
+      "id": "sub-app",
+      "label": "Expense application subscription (West Europe)",
+      "provider": "azure",
+      "kind": "subscription",
+      "children": [
+        "vnet-app",
+        "sec-managed-identity",
+        "sec-key-vault",
+        "sec-defender",
+        "sec-sentinel",
+        "app-receipts",
+        "app-servicebus",
+        "app-fraud-check",
+        "app-monitor",
+        "app-backup",
+        "app-cicd",
+        "app-alerts"
+      ]
+    },
+    {
+      "id": "vnet-app",
+      "label": "Application VNet 10.10.0.0/16",
+      "provider": "azure",
+      "kind": "vnet",
+      "children": [
+        "net-private-endpoint",
+        "app-web-api",
+        "app-sql",
+        "app-export-func"
+      ]
+    },
+    {
+      "id": "sub-dr",
+      "label": "Backup region subscription (North Europe)",
+      "provider": "azure",
+      "kind": "subscription",
+      "children": [
+        "vnet-dr",
+        "sec-key-vault-dr",
+        "app-receipts-dr",
+        "app-servicebus-dr",
+        "app-fraud-check-dr"
+      ]
+    },
+    {
+      "id": "vnet-dr",
+      "label": "Backup region VNet 10.20.0.0/16",
+      "provider": "azure",
+      "kind": "vnet",
+      "children": [
+        "net-dr-firewall",
+        "net-dr-vpn-gateway",
+        "net-dr-private-endpoint",
+        "app-web-dr",
+        "app-sql-dr",
+        "app-export-func-dr"
+      ]
+    },
+    {
+      "id": "onprem-dc",
+      "label": "Contoso datacenter",
+      "provider": "onprem",
+      "kind": "datacenter",
+      "children": [
+        "net-onprem-vpn",
+        "app-erp"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "net-e-users-internet",
+      "from": "net-users",
+      "to": "net-internet",
+      "label": "HTTPS 443"
+    },
+    {
+      "id": "net-e-internet-front-door",
+      "from": "net-internet",
+      "to": "net-front-door",
+      "label": "HTTPS 443"
+    },
+    {
+      "id": "net-e-front-door-app",
+      "from": "net-front-door",
+      "to": "app-web-api",
+      "label": "Filtered HTTPS 443"
+    },
+    {
+      "id": "net-e-app-firewall",
+      "from": "app-web-api",
+      "to": "net-firewall",
+      "label": "Outbound and ERP-bound traffic"
+    },
+    {
+      "id": "net-e-firewall-internet",
+      "from": "net-firewall",
+      "to": "net-internet",
+      "label": "Inspected egress",
+      "style": "dashed"
+    },
+    {
+      "id": "net-e-firewall-vpn",
+      "from": "net-firewall",
+      "to": "net-vpn-gateway",
+      "label": "Inspected traffic"
+    },
+    {
+      "id": "net-e-vpn-onprem",
+      "from": "net-vpn-gateway",
+      "to": "net-onprem-vpn",
+      "label": "IPsec VPN"
+    },
+    {
+      "id": "net-e-onprem-erp",
+      "from": "net-onprem-vpn",
+      "to": "app-erp",
+      "label": "ERP export (HTTPS)"
+    },
+    {
+      "id": "net-e-app-private-endpoint",
+      "from": "app-web-api",
+      "to": "net-private-endpoint",
+      "label": "Private Link"
+    },
+    {
+      "id": "net-e-private-endpoint-sql",
+      "from": "net-private-endpoint",
+      "to": "app-sql",
+      "label": "SQL 1433 (private)"
+    },
+    {
+      "id": "net-e-private-endpoint-receipts",
+      "from": "net-private-endpoint",
+      "to": "app-receipts",
+      "label": "Blob HTTPS 443 (private)"
+    },
+    {
+      "id": "net-e-dns-private-endpoint",
+      "from": "net-private-dns",
+      "to": "net-private-endpoint",
+      "label": "Private name resolution",
+      "style": "dashed"
+    },
+    {
+      "id": "net-e-onprem-dr-vpn",
+      "from": "net-onprem-vpn",
+      "to": "net-dr-vpn-gateway",
+      "label": "Standby IPsec VPN",
+      "style": "dashed"
+    },
+    {
+      "id": "net-e-dr-vpn-firewall",
+      "from": "net-dr-vpn-gateway",
+      "to": "net-dr-firewall",
+      "label": "Inspected traffic",
+      "style": "dashed"
+    },
+    {
+      "id": "net-e-dns-dr-private-endpoint",
+      "from": "net-private-dns",
+      "to": "net-dr-private-endpoint",
+      "label": "Private DNS zone link (backup VNet)",
+      "style": "dashed"
+    },
+    {
+      "id": "net-e-firewall-monitor",
+      "from": "net-firewall",
+      "to": "app-monitor",
+      "label": "Firewall logs",
+      "style": "dashed"
+    },
+    {
+      "id": "net-e-vpn-monitor",
+      "from": "net-vpn-gateway",
+      "to": "app-monitor",
+      "label": "VPN gateway logs",
+      "style": "dashed"
+    },
+    {
+      "id": "net-e-front-door-monitor",
+      "from": "net-front-door",
+      "to": "app-monitor",
+      "label": "Front Door and WAF logs",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-mi-vault",
+      "from": "sec-managed-identity",
+      "to": "sec-key-vault",
+      "label": "Reads secrets",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-mi-sql",
+      "from": "sec-managed-identity",
+      "to": "app-sql",
+      "label": "Passwordless database sign-in",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-mi-receipts",
+      "from": "sec-managed-identity",
+      "to": "app-receipts",
+      "label": "Blob access via RBAC",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-pim-entra",
+      "from": "sec-pim",
+      "to": "sec-entra-id",
+      "label": "Time-limited admin roles",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-defender-sentinel",
+      "from": "sec-defender",
+      "to": "sec-sentinel",
+      "label": "Sends alerts",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-entra-sentinel",
+      "from": "sec-entra-id",
+      "to": "sec-sentinel",
+      "label": "Sends sign-in and audit logs",
+      "style": "dashed"
+    },
+    {
+      "id": "sec-e-vault-dr",
+      "from": "sec-key-vault",
+      "to": "sec-key-vault-dr",
+      "label": "Copies secrets and keys",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-web-sql",
+      "from": "app-web-api",
+      "to": "app-sql",
+      "label": "SQL 1433 over private endpoint"
+    },
+    {
+      "id": "app-e-web-receipts",
+      "from": "app-web-api",
+      "to": "app-receipts",
+      "label": "HTTPS 443 upload over private endpoint"
+    },
+    {
+      "id": "app-e-web-bus",
+      "from": "app-web-api",
+      "to": "app-servicebus",
+      "label": "New receipt event",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-bus-fraud",
+      "from": "app-servicebus",
+      "to": "app-fraud-check",
+      "label": "Triggers check",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-fraud-receipts",
+      "from": "app-fraud-check",
+      "to": "app-receipts",
+      "label": "Reads receipt image"
+    },
+    {
+      "id": "app-e-fraud-sql",
+      "from": "app-fraud-check",
+      "to": "app-sql",
+      "label": "SQL 1433 writes fraud result"
+    },
+    {
+      "id": "app-e-web-export",
+      "from": "app-web-api",
+      "to": "app-export-func",
+      "label": "Finance export request",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-export-sql",
+      "from": "app-export-func",
+      "to": "app-sql",
+      "label": "SQL 1433 reads approved claims"
+    },
+    {
+      "id": "app-e-export-erp",
+      "from": "app-export-func",
+      "to": "app-erp",
+      "label": "HTTPS over site-to-site VPN"
+    },
+    {
+      "id": "app-e-web-vault",
+      "from": "app-web-api",
+      "to": "sec-key-vault",
+      "label": "Reads secrets",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-web-entra",
+      "from": "app-web-api",
+      "to": "sec-entra-id",
+      "label": "OpenID Connect sign-in with MFA"
+    },
+    {
+      "id": "app-e-web-monitor",
+      "from": "app-web-api",
+      "to": "app-monitor",
+      "label": "Logs and metrics",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-fraud-monitor",
+      "from": "app-fraud-check",
+      "to": "app-monitor",
+      "label": "Logs and metrics",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-receipts-backup",
+      "from": "app-receipts",
+      "to": "app-backup",
+      "label": "Backup copies",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-sql-sqldr",
+      "from": "app-sql",
+      "to": "app-sql-dr",
+      "label": "Geo-replication",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-receipts-dr",
+      "from": "app-receipts",
+      "to": "app-receipts-dr",
+      "label": "Geo-replication",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-cicd-web",
+      "from": "app-cicd",
+      "to": "app-web-api",
+      "label": "Deploys release",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-cicd-webdr",
+      "from": "app-cicd",
+      "to": "app-web-dr",
+      "label": "Deploys release",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-webdr-sqldr",
+      "from": "app-web-dr",
+      "to": "app-sql-dr",
+      "label": "SQL 1433 after failover",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-webdr-busdr",
+      "from": "app-web-dr",
+      "to": "app-servicebus-dr",
+      "label": "New receipt event after failover",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-busdr-frauddr",
+      "from": "app-servicebus-dr",
+      "to": "app-fraud-check-dr",
+      "label": "Triggers check",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-frauddr-receiptsdr",
+      "from": "app-fraud-check-dr",
+      "to": "app-receipts-dr",
+      "label": "Reads receipt image",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-frauddr-sqldr",
+      "from": "app-fraud-check-dr",
+      "to": "app-sql-dr",
+      "label": "SQL 1433 writes fraud result",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-webdr-exportdr",
+      "from": "app-web-dr",
+      "to": "app-export-func-dr",
+      "label": "Finance export request after failover",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-exportdr-sqldr",
+      "from": "app-export-func-dr",
+      "to": "app-sql-dr",
+      "label": "SQL 1433 reads approved claims",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-exportdr-erp",
+      "from": "app-export-func-dr",
+      "to": "app-erp",
+      "label": "HTTPS over site-to-site VPN after failover",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-sql-monitor",
+      "from": "app-sql",
+      "to": "app-monitor",
+      "label": "Logs and metrics",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-receipts-monitor",
+      "from": "app-receipts",
+      "to": "app-monitor",
+      "label": "Logs and metrics",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-bus-monitor",
+      "from": "app-servicebus",
+      "to": "app-monitor",
+      "label": "Logs and metrics",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-export-monitor",
+      "from": "app-export-func",
+      "to": "app-monitor",
+      "label": "Logs and metrics",
+      "style": "dashed"
+    },
+    {
+      "id": "app-e-monitor-alerts",
+      "from": "app-monitor",
+      "to": "app-alerts",
+      "label": "Alert rule evaluation",
+      "style": "dashed"
+    },
+    {
+      "id": "wire-e-front-door-web-dr",
+      "from": "net-front-door",
+      "to": "app-web-dr",
+      "label": "Backup origin (failover)",
+      "style": "dashed"
+    },
+    {
+      "id": "wire-e-web-dr-private-endpoint",
+      "from": "app-web-dr",
+      "to": "net-dr-private-endpoint",
+      "label": "Private Link",
+      "style": "dashed"
+    },
+    {
+      "id": "wire-e-dr-private-endpoint-sql",
+      "from": "net-dr-private-endpoint",
+      "to": "app-sql-dr",
+      "label": "SQL 1433 private",
+      "style": "dashed"
+    },
+    {
+      "id": "wire-e-dr-private-endpoint-receipts",
+      "from": "net-dr-private-endpoint",
+      "to": "app-receipts-dr",
+      "label": "Blob HTTPS 443 private",
+      "style": "dashed"
+    },
+    {
+      "id": "wire-e-web-identity",
+      "from": "app-web-api",
+      "to": "sec-managed-identity",
+      "label": "Uses identity",
+      "style": "dashed"
+    },
+    {
+      "id": "wire-e-export-firewall",
+      "from": "app-export-func",
+      "to": "net-firewall",
+      "label": "ERP-bound traffic (inspected)"
+    },
+    {
+      "id": "wire-e-monitor-sentinel",
+      "from": "app-monitor",
+      "to": "sec-sentinel",
+      "label": "Log Analytics workspace data",
+      "style": "dashed"
+    }
+  ],
+  "assumptions": [
+    "A hub-and-spoke layout is used: one hub network for shared network services and one application spoke network.",
+    "Address ranges are those given in the skeleton (10.0.0.0/16, 10.10.0.0/16, 10.20.0.0/16) and must be checked against the datacenter ranges.",
+    "The VPN tunnel and firewall in the backup region are standby only and carry no traffic until failover.",
+    "Front Door is global, so it needs no second copy for the backup region; it only needs a backup origin added at failover.",
+    "Private DNS zones are linked to the hub and spoke networks.",
+    "Private DNS zones are also linked to the backup VNet so the standby app resolves replicas to private addresses.",
+    "Wiring: net-front-door -> app-web-dr (Backup origin (failover))",
+    "Wiring: net-dr-private-endpoint -> standby SQL replica (SQL 1433 private)",
+    "Wiring: net-dr-private-endpoint -> receipt storage replica (Blob HTTPS 443 private)",
+    "Wiring: net-front-door -> mobile app and web app backend (inspected inbound traffic)",
+    "no official icon: Microsoft Entra ID (shown with a neutral security shape, because the catalog has no icon for the directory service itself).",
+    "Staff already have cloud accounts in Entra ID; no on-premises directory synchronisation is drawn.",
+    "Wiring: sec-entra-id -> App Service web app and API (OIDC single sign-on for the web and mobile apps)",
+    "Wiring: sec-sentinel -> Azure Monitor and Log Analytics (Sentinel runs on the central Log Analytics workspace)",
+    "Wiring: sec-managed-identity -> app-web-api (identity attached to the web app)",
+    "Key Vault secrets are copied to the backup vault by a scheduled process or at deployment, because Key Vault has no automatic cross-region copy under customer control for all objects.",
+    "Defender plans and Sentinel are enabled only for the application subscription; the connectivity subscription is covered by Policy and Defender for Cloud posture checks.",
+    "Omitted for budget: separate Conditional Access policy node (described in the Entra ID node and securityNotes).",
+    "The web app and mobile app share one App Service API; the mobile app is a client of it and is not drawn as a separate node.",
+    "The fraud check is a serverless function using rule and AI-based image analysis; the exact detection method is not yet chosen.",
+    "The ERP export is a function that pushes approved claims over the VPN; the ERP interface (API, file or database) is assumed to accept HTTPS calls.",
+    "Backup region is warm standby: the web app and SQL replica are deployed and running at minimum size; receipts use geo-replication.",
+    "The standby export job, queue and fraud check are deployed in the backup region and used only after a failover; the standby ERP export assumes the VPN can also be reached from North Europe.",
+    "A dashboard (Azure Monitor workbook) is part of the Azure Monitor node and not drawn separately.",
+    "Node budget exceeded to cover: DR counterparts for the export job, queue and fraud check, and the alert rules and action group.",
+    "Omitted for budget: separate Application Insights, container registry (not needed for App Service).",
+    "Wiring: app-web-api -> Azure Front Door with WAF (inbound HTTPS is received from Front Door)",
+    "Wiring: app-export-func -> Azure Firewall (egress to the ERP passes the hub firewall and VPN gateway)",
+    "The review assumes the platform is used mainly during business hours across Europe, because the requirements give no availability target.",
+    "The review assumes the CI/CD pipeline is a hosted service (Azure DevOps) that stays reachable when West Europe is unavailable, so releases to the backup region remain possible."
+  ],
+  "risks": [
+    "A single VPN tunnel to the datacenter is a single point of failure for finance exports until the standby tunnel is activated.",
+    "Warm standby in North Europe needs a tested failover runbook; DNS and Front Door origin changes must be rehearsed.",
+    "A faulty Conditional Access rule could lock everyone out unless emergency administrator accounts are set up and tested.",
+    "If the backup Key Vault copy is not refreshed after secret rotation, the standby environment starts with outdated secrets.",
+    "Mobile app tokens stored on lost devices could expose claims unless device compliance is required.",
+    "Failover to North Europe is not automatic unless configured; the recovery time depends on how quickly the team promotes the SQL replica and switches traffic.",
+    "Geo-replication is asynchronous, so the last few seconds of data may be lost in a regional outage.",
+    "The ERP export depends on the site-to-site VPN and the datacenter; if either is down, exports queue up until it returns.",
+    "Receipt images grow without limit unless a retention rule is set.",
+    "Needs compute-data: Azure Monitor and Log Analytics, the alert rules and the action group all sit in West Europe only. If that region fails, the administrator loses the view of platform health exactly when the backup region takes over; a monitoring workspace and alert rules for the backup region would close this gap.",
+    "Needs compute-data: the Backup Vault protects only the receipt images. Nothing in the diagram shows how the claims database in Azure SQL Database can be restored after a mistaken change or deletion (point-in-time or long-term retention), and geo-replication copies mistakes to the standby too. A database backup and retention setting would reduce this.",
+    "Needs network-topology: Azure Firewall, the Azure VPN gateway and the single datacenter VPN device are one instance each in West Europe, so one failure stops finance exports to the ERP until the standby tunnel is activated by hand. Zone-redundant gateway and firewall tiers and a second tunnel or device would reduce this.",
+    "Needs compute-data: the ERP export job calls the ERP directly, with no queue or retry step between them. If the VPN or ERP is down during an export, approved claims may be partly sent or sent twice unless the job records what was exported and can resume safely.",
+    "The failover to the backup region is manual and spans several steps: promote the SQL replica, add the standby web app as a Front Door origin, start the standby jobs and refresh the backup Key Vault. Without a written and rehearsed runbook, the warm standby may not meet any recovery time the client expects.",
+    "The standby Key Vault is filled by a scheduled copy. A secret that is rotated and not yet copied would make the standby web app fail on start, and the problem would only show during a real failover.",
+    "The diagram shows one set of components, but the requirements mention delivery through CI/CD without naming test or staging environments. Without a separate non-production environment, changes would be tested in the live expense system.",
+    "The Microsoft Sentinel and Defender plans cover only the application subscription, so the hub network (Azure Firewall, VPN gateway) is watched through posture checks rather than threat detection. Extending coverage would raise cost, so the choice should be deliberate."
+  ],
+  "openQuestions": [
+    "Which address ranges does the datacenter already use, so the Azure ranges do not overlap?",
+    "Which VPN device and throughput does the datacenter side provide for the ERP link?",
+    "Does Contoso already run a central SIEM or SOC that should receive alerts instead of or in addition to Sentinel?",
+    "Are mobile devices managed (Intune) so Conditional Access can require compliant devices?",
+    "Must encryption keys be customer-managed in an HSM, or are Microsoft-managed keys with Key Vault secrets sufficient for GDPR?",
+    "How long must audit logs and receipt images be retained under Contoso's retention policy?",
+    "What recovery time and data loss are acceptable if West Europe fails, so the standby size and failover method can be confirmed?",
+    "How does the on-premises ERP accept data (API, file drop or database import) and how often should finance export?",
+    "How long must receipt images and claims be retained under GDPR and finance rules?",
+    "What availability do employees expect (for example during month-end submission deadlines), and how much downtime may finance tolerate on export days? This decides whether zone-redundant tiers and an automatic failover are worth their cost.",
+    "Who runs the platform day to day, and who receives the alerts out of hours? The alert rules need a named team or on-call rota to be useful.",
+    "Should there be separate test and production environments, and should the backup region be tested with a scheduled failover drill (how often)?",
+    "How many claims and receipt photos are expected per month, and how long must receipts and logs be kept? These numbers drive storage and log cost most."
+  ],
+  "securityNotes": [
+    "All internet traffic enters through Front Door with a web application firewall; the database and storage are reachable only through private endpoints.",
+    "Traffic to the datacenter and to the internet passes the central firewall, where it is inspected and logged.",
+    "All data stays in West Europe and North Europe, which supports GDPR EU residency.",
+    "All users sign in through Entra ID with single sign-on and MFA; Conditional Access requires MFA for everyone and blocks legacy sign-in methods.",
+    "Roles are separated: employees submit, managers approve, finance exports; these are app roles assigned through Entra ID groups, and the ERP export is limited to finance.",
+    "Administrators use Privileged Identity Management with approval and time limits; two emergency accounts are excluded from Conditional Access and monitored.",
+    "Workloads use managed identities, so no passwords sit in app settings; remaining secrets and certificates live in Key Vault with soft delete and purge protection.",
+    "GDPR: Azure Policy restricts deployments to West Europe and North Europe so data stays in the EU; claims and receipts contain personal data, so access logging, retention limits and a deletion process are needed.",
+    "Sign-in logs, Azure activity logs, Key Vault access logs and Defender alerts flow to the central workspace and Sentinel for investigation and breach notification within 72 hours.",
+    "Receipt images are encrypted at rest and reachable only through the app identity; the fraud check reads them with its own role.",
+    "SQL Database and the receipt storage accept connections only through private endpoints, so they have no public internet address.",
+    "Receipts and claim data are encrypted at rest, and both regions are inside the EU to respect GDPR data residency.",
+    "The application uses managed identities and reads secrets from Key Vault instead of storing passwords in configuration.",
+    "The receipt fraud check and the ERP export job run as functions with their own identities, but the diagram does not show who may start a finance export or review fraud flags in the application. Role checks inside the app should be tested as part of release testing."
+  ],
+  "costNotes": [
+    "The firewall, VPN gateways and DDoS protection plan are billed per hour whether or not traffic flows, and are the main fixed network costs.",
+    "The standby firewall and gateway in the backup region add fixed cost even while idle.",
+    "Entra ID MFA, Conditional Access and Privileged Identity Management need premium licences billed per user, so the 5,000 users drive identity cost.",
+    "Defender for Cloud is billed per protected resource, and Sentinel per gigabyte of log data ingested.",
+    "Key Vault is billed per operation and per key or certificate; the standby vault adds a small fixed cost.",
+    "The App Service plan and SQL database are billed for reserved capacity, whether or not it is busy.",
+    "The warm standby doubles part of the compute and database cost in the backup region in exchange for faster recovery.",
+    "Storage cost grows with the number of receipt images and the retention period; log volume drives Log Analytics cost.",
+    "The fixed floor comes from always-on components billed by the hour: Azure Firewall and the VPN gateway in both regions, the DDoS protection plan, the App Service plan and the SQL database. These cost the same whether 50 or 5,000 people are active.",
+    "The warm standby in North Europe roughly mirrors the web app, database, firewall and gateway, so it adds a second set of hourly costs for the sake of faster recovery. A cold standby or a smaller standby size would lower this at the price of slower recovery.",
+    "Per-user licences for Entra ID premium features (MFA, Conditional Access, Privileged Identity Management) scale with the 5,000 users and are likely a large recurring item.",
+    "Log volume is the main variable cost: Log Analytics and Sentinel are billed per gigabyte ingested, and firewall, Front Door and database logs from both subscriptions all flow into them. Choosing which logs to collect and how long to keep them is the main lever.",
+    "Data transfer between West Europe and North Europe (database and receipt replication) and out to the datacenter is billed per gigabyte and grows with receipt photo volume."
+  ]
+}

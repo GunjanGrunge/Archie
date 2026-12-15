@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <g id="archie-mark">
+    <!-- Inner structural truss and vertical braces -->
+    <polygon fill="#6E737D" points="256.00,206.00 341.24,354.50 333.49,354.50 256.00,219.50 178.51,354.50 170.76,354.50"/>
+    <polygon fill="#6E737D" points="199.00,263.49 205.50,252.17 205.50,294.98 199.00,306.30"/>
+    <polygon fill="#6E737D" points="306.50,252.17 313.00,263.49 313.00,306.30 306.50,294.98"/>
+    <!-- Outer split-apex alabaster truss -->
+    <polygon fill="#18181B" points="252.50,157.00 252.50,171.29 147.34,354.50 139.13,354.50"/>
+    <polygon fill="#18181B" points="259.50,157.00 372.87,354.50 364.66,354.50 259.50,171.29"/>
+  </g>
+</svg>
